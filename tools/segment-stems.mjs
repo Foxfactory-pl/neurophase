@@ -15,8 +15,10 @@
  * Usage:
  *   node tools/segment-stems.mjs <stemsDir> [--name track1] [--bpm 128] [--seg 20] [--bitrate 192k]
  *
- * Afterwards edit manifest.json: set the tempo map ("tempo") and per-layer "gain" rules.
- * Re-running keeps existing tempo/gain/volume settings for layers with the same id.
+ * Afterwards edit manifest.json: set the tempo map ("tempo"), per-layer "gain" rules and, for level
+ * tracks, "levels" (e.g. "levels": [3]); layers without "levels" (the kick) play on every level.
+ * Put every level's stems in the same folder so they are cut on the same grid.
+ * Re-running keeps existing tempo/gain/volume/levels settings for layers with the same id.
  * Requires ffmpeg + ffprobe on PATH.
  */
 import { execFileSync } from 'node:child_process';
@@ -92,7 +94,7 @@ for (const stem of stems) {
   }
   process.stdout.write('\n');
   const prev = oldLayers.get(id);
-  layers.push({ id, volume: prev?.volume ?? 1, segments, gain: prev?.gain ?? { base: 1 } });
+  layers.push({ id, volume: prev?.volume ?? 1, segments, gain: prev?.gain ?? { base: 1 }, ...(prev?.levels ? { levels: prev.levels } : {}) });
 }
 
 const manifest = {

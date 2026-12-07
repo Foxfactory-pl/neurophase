@@ -38,7 +38,7 @@ export class Particles {
     this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: 300 } },
+      uniforms: { uScale: { value: 300 }, uNormal: { value: 0 } },
       vertexShader: /* glsl */ `
         uniform float uScale;
         attribute float aSize;
@@ -54,6 +54,7 @@ export class Particles {
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform float uNormal;
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
@@ -61,7 +62,8 @@ export class Particles {
           float r = length(d);
           float a = smoothstep(0.5, 0.0, r);
           a = a * a + smoothstep(0.12, 0.0, r);
-          gl_FragColor = vec4(vColor * a * vAlpha * 1.6, 1.0);
+          // additive glow normally; on a white background (inverted theme) plain alpha-blended dots
+          gl_FragColor = uNormal > 0.5 ? vec4(vColor, min(1.0, a * vAlpha * 1.6)) : vec4(vColor * a * vAlpha * 1.6, 1.0);
         }
       `,
       vertexColors: true,
@@ -71,6 +73,13 @@ export class Particles {
     });
     this.points = new THREE.Points(this.geo, mat);
     this.points.frustumCulled = false;
+  }
+
+  /** inverted (light) theme: normal blending so dark particles show on white */
+  setInverted(inv: boolean) {
+    const m = this.points.material as THREE.ShaderMaterial;
+    m.uniforms.uNormal.value = inv ? 1 : 0;
+    m.blending = inv ? THREE.NormalBlending : THREE.AdditiveBlending;
   }
 
   setScale(px: number) {

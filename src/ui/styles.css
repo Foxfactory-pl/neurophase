@@ -136,7 +136,7 @@ kbd { font-family: 'Orbitron'; font-size: 10px; border: 1px solid var(--line); p
 /* ── HUD ───────────────────────────────────────────────── */
 #hud { position: fixed; pointer-events: none; display: flex; flex-direction: column; gap: 10px; font-family: 'Orbitron'; }
 .hud-block .lbl { font-size: 10px; letter-spacing: 0.3em; color: var(--cyan); opacity: 0.85; }
-.hud-block .val { font-size: 32px; font-weight: 800; color: #fff; text-shadow: 0 0 12px rgba(0, 234, 255, 0.8); font-variant-numeric: tabular-nums; }
+.hud-block .val { font-size: 32px; font-weight: 800; color: #fff; text-shadow: 0 0 12px color-mix(in srgb, var(--cyan) 80%, transparent); font-variant-numeric: tabular-nums; }
 .hud-block .val.sm { font-size: 20px; }
 .hud-block .sub { font-size: 10px; letter-spacing: 0.2em; opacity: 0.6; margin-top: 2px; }
 .hud-row { display: flex; gap: 22px; }
@@ -162,6 +162,11 @@ body.portrait .beat-dots { display: none; }
 
 #next-label, .next-label { position: fixed; font-family: 'Orbitron'; font-size: 10px; letter-spacing: 0.35em; color: var(--cyan); opacity: 0.8; pointer-events: none; transform: translate(-50%, -100%); }
 #pause-btn { position: fixed; top: calc(10px + var(--safe-top)); right: 12px; width: 40px; height: 40px; border: 1px solid var(--line); background: var(--glass); color: #fff; border-radius: 4px; font-size: 12px; z-index: 5; }
+
+/* level 5, light side: the in-game overlays are drawn as a photographic negative (white glow → black ink) */
+body.theme-invert #hud, body.theme-invert #popups, body.theme-invert .lvl-banner, body.theme-invert .next-label:not(.p1):not(.p2) {
+  filter: invert(1);
+}
 
 /* score popups */
 #popups { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }

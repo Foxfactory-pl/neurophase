@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
  * Generates placeholder audio procedurally (no samples, no deps):
- *   public/audio/music/placeholder/{drums,synth}.wav   – seamless 8-bar loops @ 128 BPM
- *   public/audio/music/manifest.json                    – layer + tempo manifest
+ *   public/audio/music/placeholder/*.wav   – seamless 8-bar loops @ 128 BPM: an always-on kick, the
+ *                                            level 1 percussion + synth, and one demo stem per level 2–6
+ *   public/audio/music/manifest.json       – layer + tempo manifest (level layers tagged with "levels")
  *   public/audio/sfx/*.wav                              – sound effects
  *
  * Replace with real audio later: see tools/segment-stems.mjs and README.
  *
  * Pass sfx names to (re)generate only those, leaving music and other sfx alone:
  *   node tools/gen-placeholder-audio.mjs anomaly glitch morph
+ * or only the music (stems + manifest):
+ *   node tools/gen-placeholder-audio.mjs --music
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +20,9 @@ const SR = 44100;
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const MUSIC = path.join(ROOT, 'public/audio/music');
 const SFX = path.join(ROOT, 'public/audio/sfx');
-const ONLY = process.argv.slice(2);
+const ONLY = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+/** --music: (re)generate only the music placeholders and manifest, leave the sfx alone */
+const MUSIC_ONLY = process.argv.includes('--music');
 
 // ── helpers ─────────────────────────────────────────────────────
 let seed = 1337;
@@ -158,11 +163,18 @@ const LOOP_SEC = BARS * 4 * BEAT;
 const N = Math.round(LOOP_SEC * SR);
 const at = (beat) => Math.round(beat * BEAT * SR);
 
-function drumsLoop() {
+function kickLoop() {
   const L = new Float32Array(N), R = new Float32Array(N);
-  const k = kick(), oh = hat(0.18, 22), ch = hat(0.05, 90), cl = clap();
+  const k = kick();
+  for (let b = 0; b < BARS * 4; b++) mixWrap(L, R, at(b), k, 1.0);
+  return normalize([L, R]);
+}
+
+/** level 1 percussion: the original drum loop without its kick */
+function percLoop() {
+  const L = new Float32Array(N), R = new Float32Array(N);
+  const oh = hat(0.18, 22), ch = hat(0.05, 90), cl = clap();
   for (let b = 0; b < BARS * 4; b++) {
-    mixWrap(L, R, at(b), k, 1.0);
     mixWrap(L, R, at(b + 0.5), oh, 0.35, 0.15);
     if (b % 2 === 1) mixWrap(L, R, at(b), cl, 0.55, -0.1);
     for (let s = 0; s < 4; s++) if (s !== 2) mixWrap(L, R, at(b + s / 4), ch, s % 2 ? 0.18 : 0.1, 0.4);
@@ -170,6 +182,150 @@ function drumsLoop() {
   // little fill on the last bar
   for (let s = 0; s < 4; s++) mixWrap(L, R, at(BARS * 4 - 1 + s / 4), cl, 0.25 + s * 0.08, 0);
   return normalize([L, R]);
+}
+
+/** resonant state-variable low-pass; cutoff(t) in Hz, res 0..~0.95 */
+function svfLP(x, cutoff, res) {
+  let low = 0, band = 0;
+  const q = 2 - 2 * res;
+  for (let i = 0; i < x.length; i++) {
+    const f = 2 * Math.sin((Math.PI * Math.min(cutoff(i / SR), SR / 7)) / SR);
+    low += f * band;
+    const high = x[i] - low - q * band;
+    band += f * high;
+    x[i] = low;
+  }
+  return x;
+}
+
+const saw = (freq, len, env = 8) => {
+  let ph = 0;
+  return render(len, (t) => {
+    ph = (ph + freq / SR) % 1;
+    return (ph * 2 - 1) * Math.min(1, t / 0.002) * Math.exp(-t * env);
+  });
+};
+const sine = (freq, len, decay) => render(len, (t) => Math.sin(2 * Math.PI * freq * t) * Math.min(1, t / 0.002) * Math.exp(-t * decay));
+const ride = () => onePoleHP(render(0.4, (t) => (rnd() * 0.6 + Math.sin(2 * Math.PI * 5200 * t) * 0.3) * Math.exp(-t * 9)), 5000);
+
+/** stereo delay (ping-pong-ish) */
+function stereoDelay(L, R, beats, fb) {
+  const d = at(beats);
+  for (let i = 0; i < N; i++) {
+    const j = (i - d + N) % N;
+    L[i] += R[j] * fb;
+    R[i] += L[j] * fb;
+  }
+}
+
+/** level 2: dark club – distorted rolling bass, metallic offbeats, heavy clap, ominous stabs */
+function clubLoop() {
+  const L = new Float32Array(N), R = new Float32Array(N);
+  const cl = clap(), oh = hat(0.12, 30), ch = hat(0.03, 120);
+  const roots = [33, 33, 31, 34]; // A1 A1 G1 Bb1
+  for (let b = 0; b < BARS * 4; b++) {
+    const root = roots[Math.floor(b / 8) % 4];
+    for (let s = 1; s < 4; s++) {
+      const v = saw(mtof(root + (s === 3 ? 12 : 0)), BEAT / 4 * 0.9, 14);
+      svfLP(v, (t) => 300 + 2200 * Math.exp(-t * 30), 0.7);
+      for (let i = 0; i < v.length; i++) v[i] = sat(v[i] * 3) * 0.6;
+      mixWrap(L, R, at(b + s / 4), v, 0.5, 0);
+    }
+    mixWrap(L, R, at(b + 0.5), oh, 0.3, 0.3);
+    for (let s = 0; s < 4; s++) mixWrap(L, R, at(b + s / 4), ch, 0.08 + (s % 2) * 0.06, -0.35);
+    if (b % 2 === 1) mixWrap(L, R, at(b), cl, 0.7, 0);
+    if (b % 8 === 0) {
+      for (const m of [57, 58, 64]) mixWrap(L, R, at(b), supersaw(mtof(m), BEAT * 1.5, { voices: 5, detune: 0.02, cutoff: 1400, env: [0.01, 0.4, 0.3, 0.6] }), 0.18, (m - 60) / 6);
+    }
+  }
+  stereoDelay(L, R, 0.75, 0.25);
+  return normalize([L, R], 0.82);
+}
+
+/** level 3: toxic acid – squelchy resonant 303-ish line, 16th hats, snare */
+function toxicLoop() {
+  const L = new Float32Array(N), R = new Float32Array(N);
+  const cl = clap(), ch = hat(0.04, 100), oh = hat(0.15, 25);
+  const line = [40, 40, 52, 40, 43, 40, 55, 47, 40, 52, 40, 45, 40, 43, 52, 50]; // E minor-ish
+  const accent = [1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0];
+  for (let s = 0; s < BARS * 16; s++) {
+    const i = s % 16;
+    const sweep = 0.5 + 0.5 * Math.sin((s / (BARS * 16)) * Math.PI * 4);
+    const v = saw(mtof(line[i]), BEAT / 4 * (accent[i] ? 0.95 : 0.6), 6);
+    svfLP(v, (t) => 250 + (900 + 2600 * sweep) * (accent[i] ? 1.6 : 1) * Math.exp(-t * 18), 0.88);
+    for (let k = 0; k < v.length; k++) v[k] = sat(v[k] * 2.2);
+    mixWrap(L, R, at(s / 4), v, accent[i] ? 0.42 : 0.3, Math.sin(s * 0.7) * 0.3);
+    mixWrap(L, R, at(s / 4), ch, i % 4 === 2 ? 0.2 : 0.1, 0.4);
+  }
+  for (let b = 0; b < BARS * 4; b++) {
+    if (b % 2 === 1) mixWrap(L, R, at(b), cl, 0.6, -0.1);
+    mixWrap(L, R, at(b + 0.5), oh, 0.22, -0.3);
+  }
+  for (let s = 0; s < 8; s++) mixWrap(L, R, at(BARS * 4 - 2 + s / 4), cl, 0.2 + s * 0.06, 0); // snare roll
+  stereoDelay(L, R, 0.75, 0.2);
+  return normalize([L, R], 0.82);
+}
+
+/** level 4: happy jump – major offbeat stabs, bouncy bass, claps, shaker */
+function jumpLoop() {
+  const L = new Float32Array(N), R = new Float32Array(N);
+  const cl = clap(), sh = hat(0.06, 60);
+  const chords = [[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]]; // C G Am F
+  const roots = [36, 43, 45, 41];
+  for (let b = 0; b < BARS * 4; b++) {
+    const c = Math.floor(b / 8) % 4;
+    for (const [ni, m] of chords[c].entries()) {
+      const v = supersaw(mtof(m + 12), BEAT * 0.3, { voices: 7, detune: 0.022, cutoff: 4200, env: [0.002, 0.08, 0.5, 0.08] });
+      mixWrap(L, R, at(b + 0.5), v, 0.16, ni - 1);
+    }
+    const bv = bassVoice(mtof(roots[c] + (b % 2 ? 12 : 0)), BEAT * 0.4);
+    mixWrap(L, R, at(b + 0.5), bv, 0.55, 0);
+    if (b % 2 === 1) mixWrap(L, R, at(b), cl, 0.6, 0.1);
+    for (let s = 0; s < 4; s++) mixWrap(L, R, at(b + s / 4), sh, s % 2 ? 0.16 : 0.07, 0.5);
+  }
+  // little major-pentatonic lead hook every 2 bars
+  const hook = [72, 74, 76, 79, 76, 74, 72, 67];
+  for (let bar = 0; bar < BARS; bar += 2)
+    hook.forEach((m, i) => mixWrap(L, R, at(bar * 4 + 4 + i / 2), supersaw(mtof(m), BEAT * 0.4, { voices: 3, detune: 0.006, cutoff: 5000, env: [0.002, 0.1, 0.4, 0.1] }), 0.17, 0.2));
+  stereoDelay(L, R, 0.75, 0.22);
+  return normalize([L, R], 0.82);
+}
+
+/** level 5: black & white – minimal: deep sub pulses, glassy pings, ticks */
+function monoLoop() {
+  const L = new Float32Array(N), R = new Float32Array(N);
+  const tick = hat(0.015, 200);
+  const pings = [81, 76, 88, 84, 79, 86];
+  for (let b = 0; b < BARS * 4; b++) {
+    mixWrap(L, R, at(b + 0.5), sine(mtof(33), BEAT * 0.45, 7), 0.8, 0);
+    for (let s = 0; s < 4; s++) mixWrap(L, R, at(b + s / 4), tick, s === 2 ? 0.25 : 0.1, s % 2 ? 0.6 : -0.6);
+    if (b % 3 === 0) mixWrap(L, R, at(b + 0.75), sine(mtof(pings[(b / 3) % pings.length]), 0.5, 9), 0.3, (b % 2) * 1.2 - 0.6);
+  }
+  stereoDelay(L, R, 0.75, 0.35);
+  return normalize([L, R], 0.8);
+}
+
+/** level 6+: driving – D minor supersaw arp, offbeat bass, ride */
+function driveLoop() {
+  const L = new Float32Array(N), R = new Float32Array(N);
+  const rd = ride(), cl = clap();
+  const chords = [[62, 65, 69], [58, 62, 65], [60, 64, 67], [57, 61, 64]]; // Dm Bb C A
+  const roots = [38, 34, 36, 33];
+  for (let c = 0; c < 4; c++) {
+    const start = c * 8;
+    const arp = [0, 1, 2, 1].map((i) => chords[c][i] + 12);
+    for (let s = 0; s < 32; s++) {
+      const m = arp[s % 4] + (s % 8 >= 6 ? 12 : 0);
+      mixWrap(L, R, at(start + s / 4), supersaw(mtof(m), BEAT / 4 * 0.8, { voices: 5, detune: 0.014, cutoff: 3200 + 1500 * Math.sin(s / 5), env: [0.002, 0.05, 0.4, 0.05] }), 0.26, s % 2 ? 0.5 : -0.5);
+    }
+    for (let b = 0; b < 8; b++) {
+      mixWrap(L, R, at(start + b + 0.5), bassVoice(mtof(roots[c]), BEAT * 0.45), 0.55, 0);
+      mixWrap(L, R, at(start + b), rd, 0.18, 0.3);
+      if (b % 2 === 1) mixWrap(L, R, at(start + b), cl, 0.5, -0.1);
+    }
+  }
+  stereoDelay(L, R, 0.75, 0.2);
+  return normalize([L, R], 0.82);
 }
 
 function synthLoop() {
@@ -216,29 +372,54 @@ function synthLoop() {
 }
 
 if (!ONLY.length) {
-writeWav(path.join(MUSIC, 'placeholder/drums.wav'), drumsLoop());
-writeWav(path.join(MUSIC, 'placeholder/synth.wav'), synthLoop());
+const LEVEL_STEMS = [
+  ['l2-club', clubLoop, 2],
+  ['l3-toxic', toxicLoop, 3],
+  ['l4-jump', jumpLoop, 4],
+  ['l5-mono', monoLoop, 5],
+  ['l6-drive', driveLoop, 6],
+];
+writeWav(path.join(MUSIC, 'placeholder/kick.wav'), kickLoop());
+writeWav(path.join(MUSIC, 'placeholder/perc.wav'), percLoop());
+// the level 1 synth is kept as it is when it already exists
+if (!fs.existsSync(path.join(MUSIC, 'placeholder/synth.wav'))) writeWav(path.join(MUSIC, 'placeholder/synth.wav'), synthLoop());
+for (const [id, fn] of LEVEL_STEMS) writeWav(path.join(MUSIC, `placeholder/${id}.wav`), fn());
 
 const manifest = {
   $comment:
-    'Layered music. All layers play in sync; each layer gain is driven by game signals (progress 0..1, combo count, danger 0..1). See README "Music".',
+    'Layered music. All layers play in sync; each layer gain is driven by game signals (progress 0..1, combo count, danger 0..1). Layers with "levels" only play on those game levels (higher levels reuse the highest). See README "Music".',
   tempo: [{ t: 0, bpm: BPM }],
   loop: true,
   segmentSeconds: Number(LOOP_SEC.toFixed(6)),
   pad: 0,
   layers: [
     {
+      id: 'kick',
+      volume: 0.9,
+      segments: ['placeholder/kick.wav'],
+      gain: { base: 0.45, progress: [0.05, 0.25], combo: [1, 2] },
+    },
+    {
       id: 'synth',
       volume: 0.85,
       segments: ['placeholder/synth.wav'],
       gain: { base: 0.55, progress: [0, 0.3], combo: [1, 3] },
+      levels: [1],
     },
     {
-      id: 'drums',
+      id: 'perc',
       volume: 0.9,
-      segments: ['placeholder/drums.wav'],
+      segments: ['placeholder/perc.wav'],
       gain: { base: 0.3, progress: [0.05, 0.25], combo: [1, 2] },
+      levels: [1],
     },
+    ...LEVEL_STEMS.map(([id, , level]) => ({
+      id,
+      volume: 0.85,
+      segments: [`placeholder/${id}.wav`],
+      gain: { base: 0.7, combo: [1, 3] },
+      levels: [level],
+    })),
   ],
 };
 fs.writeFileSync(path.join(MUSIC, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -402,4 +583,4 @@ const sfx = {
     return onePoleLP(add(...parts, riser), 8000);
   })(),
 };
-for (const [name, x] of Object.entries(sfx)) if (!ONLY.length || ONLY.includes(name)) writeWav(path.join(SFX, `${name}.wav`), mono(x));
+if (!MUSIC_ONLY) for (const [name, x] of Object.entries(sfx)) if (!ONLY.length || ONLY.includes(name)) writeWav(path.join(SFX, `${name}.wav`), mono(x));

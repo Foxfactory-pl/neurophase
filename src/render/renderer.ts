@@ -7,6 +7,7 @@ import { PostFX } from './postfx';
 import { CONFIG } from '../game/config';
 import { gfx, GRAPHICS_PRESETS, type GraphicsSettings } from './graphics';
 import { BoardView, type BoardHost, type PopupSink, type PreviewSlot } from './boardView';
+import { ThemeDirector, themeState } from './theme';
 
 export type { PopupSink };
 
@@ -29,6 +30,8 @@ export class GameRenderer implements BoardHost {
   private boards: BoardView[] = [];
   /** title logo, lying on the board plane; placed under the HTML `.logo` slot */
   readonly logo = new Logo();
+  /** level look (classic / co-op): palette, board, background, effects, HUD colours */
+  readonly theme = new ThemeDirector();
   /** board-space frame for the logo: centred like a single well, whatever the layout */
   private logoAnchor = new THREE.Group();
   /** camera at its resting pose (no drift/shake), for placing the logo */
@@ -253,6 +256,7 @@ export class GameRenderer implements BoardHost {
     const frac = beat - Math.floor(beat);
     const pulse = Math.exp(-frac * 5);
 
+    this.theme.update(dt);
     for (const b of this.boards) b.update(dt);
     const overdrive = Math.max(...this.boards.map((b) => b.overdrive));
     const danger = Math.max(...this.boards.map((b) => b.uniforms.uDanger.value));
@@ -260,6 +264,7 @@ export class GameRenderer implements BoardHost {
 
     sharedUniforms.uTime.value = this.time;
     sharedUniforms.uBeatPulse.value = pulse;
+    sharedUniforms.uBeat.value = beat;
     sharedUniforms.uOverdrive.value = overdrive;
     sharedUniforms.uDanger.value = danger;
 
@@ -273,6 +278,17 @@ export class GameRenderer implements BoardHost {
     bu.uOverdrive.value = overdrive;
     bu.uDanger.value = danger;
     bu.uProgress.value = progress;
+    bu.uBeat.value = beat;
+    const tb = themeState.bg;
+    bu.uThemeMix.value = tb.themeMix;
+    bu.uBase.value.copy(tb.base);
+    bu.uColA.value.copy(tb.a);
+    bu.uColB.value.copy(tb.b);
+    bu.uPulse.value = tb.pulse;
+    bu.uBubbles.value = tb.bubbles;
+    bu.uShapes.value = tb.shapes;
+    bu.uMono.value = tb.mono;
+    bu.uInvert.value = tb.invert;
 
     this.logo.update(dt, this.restCam, this.logoAnchor, this.boards[0].H);
 
@@ -297,9 +313,11 @@ export class GameRenderer implements BoardHost {
     fu.uWarp.value = (0.06 + overdrive * 0.12 + pulse * 0.03 + this.slowFx * 0.25) * this.fxLevel;
     fu.uFlash.value = this.flash;
     fu.uFlashColor.value.copy(this.flashColor);
-    this.post.bloom.strength = 0.45 + (0.3 + pulse * 0.2 + overdrive * 0.45 + bands[0] * 0.15) * this.fxLevel;
+    this.post.bloom.strength = (0.45 + (0.3 + pulse * 0.2 + overdrive * 0.45 + bands[0] * 0.15) * this.fxLevel) * themeState.bloom;
 
     // with both post passes off, skip the composer (and its render targets) entirely
+    // a theme with no bloom (light side of level 5) skips the pass, as if it were switched off
+    this.post.bloom.enabled = this.graphics.bloom && themeState.bloom > 0.01;
     if (this.post.bloom.enabled || this.post.final.enabled) this.post.render(dt);
     else this.renderer.render(this.scene, this.camera);
   }

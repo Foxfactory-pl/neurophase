@@ -30,8 +30,14 @@ export function lookOf(s: BlockStyle): CellLook {
 export const sharedUniforms = {
   uTime: { value: 0 },
   uBeatPulse: { value: 0 },
+  /** continuous beat position (music clock) */
+  uBeat: { value: 0 },
   uOverdrive: { value: 0 },
   uDanger: { value: 0 },
+  /** level theme (theme.ts): colour the top of the well fades into, how much it darkens there, beat throb */
+  uFogColor: { value: new THREE.Color().setRGB(0.08, 0.07, 0.2) },
+  uFogDark: { value: 0.3 },
+  uBeatGlow: { value: 1 },
 };
 
 type Uniform = { value: number };
@@ -100,6 +106,9 @@ const frag = /* glsl */ `
   uniform float uFog;
   uniform float uGlitch;
   uniform float uGlitchSeed;
+  uniform vec3 uFogColor;
+  uniform float uFogDark;
+  uniform float uBeatGlow;
   varying vec3 vLocal;
   varying vec3 vObjNormal;
   varying vec3 vViewNormal;
@@ -152,7 +161,7 @@ const frag = /* glsl */ `
     // per-cell clock (slows to a stop when the cell powers down) and power level
     float T = vPow.y >= 0.0 ? vPow.y : uTime;
     float P = vPow.x;
-    float beat = uBeatPulse * P;
+    float beat = uBeatPulse * P * uBeatGlow;
     if (uGlitch > 0.0) {
       float r = gh(floor(vWorld.y * 14.0 + vWorld.z * 4.0) * 3.31 + uGlitchSeed);
       if (r < uGlitch * 0.28) discard;
@@ -226,8 +235,8 @@ const frag = /* glsl */ `
     float fog = smoothstep(-0.3, -7.0, vWorld.z) * uFog;
     // a hot (falling) anomaly shines through the haze
     if (vMat.y > 1.001) fog *= 1.0 - 0.7 * clamp(vMat.y - 1.1, 0.0, 1.0);
-    c = mix(c, vec3(0.08, 0.07, 0.2) * (0.6 + 0.4 * face), fog * 0.55);
-    c *= 1.0 - fog * 0.3;
+    c = mix(c, uFogColor * (0.6 + 0.4 * face), fog * 0.55);
+    c *= 1.0 - fog * uFogDark;
 
     float alpha = vFx.z;
     if (uGhost > 0.5) {
