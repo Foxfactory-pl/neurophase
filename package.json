@@ -4,15 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n web,api -c magenta,cyan \"vite --host\" \"node --watch server/index.mjs\"",
+    "dev": "concurrently -k -n web,api -c magenta,cyan \"vite --host\" \"tools/dev-api.sh\"",
     "dev:web": "vite --host --port ${PORT:-5173} --strictPort",
-    "dev:api": "node --watch server/index.mjs",
+    "dev:api": "tools/dev-api.sh",
     "build": "tsc --noEmit && vite build",
-    "start": "NODE_ENV=production node server/index.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "audio:placeholders": "node tools/gen-placeholder-audio.mjs",
-    "audio:stems": "node tools/segment-stems.mjs"
+    "audio:stems": "node tools/segment-stems.mjs",
+    "build:deploy": "tsc --noEmit && vite build && rm -rf dist/api && cp -r server/php dist/api && rm -f dist/library.html"
   },
   "dependencies": {
     "@fontsource/orbitron": "^5.3.1",

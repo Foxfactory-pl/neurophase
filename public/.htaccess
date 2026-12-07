@@ -1,0 +1,30 @@
+# NEUROPHASE game folder (https://games.foxfactory.pl/neurophase/) on Apache/LiteSpeed.
+Options -Indexes
+DirectoryIndex index.html
+
+# the deploy's file list (.ht-deploy-manifest) and other dotfiles are never served
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_mime.c>
+  AddType audio/ogg .ogg .opus
+  AddType audio/mp4 .m4a
+  AddType font/woff2 .woff2
+  AddType application/json .json
+</IfModule>
+
+<IfModule mod_headers.c>
+  # file names under assets/ change with every build: cache them forever
+  <If "%{REQUEST_URI} =~ m#/assets/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+  # the page itself is always checked, so a new deploy shows up right away
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json image/svg+xml
+</IfModule>

@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 const apiPort = process.env.API_PORT || 8917;
 
 export default defineConfig({
+  // relative URLs: the build works from any sub-path (production: https://games.foxfactory.pl/neurophase/)
+  base: './',
   server: {
     proxy: { '/api': `http://localhost:${apiPort}` },
   },

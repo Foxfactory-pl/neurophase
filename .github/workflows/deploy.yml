@@ -1,0 +1,126 @@
+# Deploys the game to the cyberfolks shared hosting over SSH (rsync):
+# https://games.foxfactory.pl/neurophase/
+# The upload itself is tools/deploy.sh (the same script works from your own machine).
+# Setup (key, secrets, variables) and first deploy: docs/deploy.md
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  # On pull requests: tests and build only, nothing is uploaded.
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: only list in the log what would be uploaded and removed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Tests
+        run: npm test
+
+      # typecheck + vite build + the PHP API copied into dist/api
+      - name: Build
+        run: npm run build:deploy
+
+      - name: PHP syntax (php -l)
+        run: find dist/api -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          include-hidden-files: true
+          retention-days: 7
+
+  deploy:
+    name: Upload to server
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL || 'https://games.foxfactory.pl/neurophase/' }}
+    # One deploy at a time; the next one waits.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: SSH setup
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          missing=()
+          [ -n "$SSH_PRIVATE_KEY" ] || missing+=("secret SSH_PRIVATE_KEY")
+          [ -n "$SSH_KNOWN_HOSTS" ] || missing+=("variable SSH_KNOWN_HOSTS")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            list=$(printf '%s, ' "${missing[@]}")
+            echo "::error title=Missing configuration::Set in Settings > Secrets and variables > Actions: ${list%, } (see docs/deploy.md)."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host *\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' > ~/.ssh/config
+
+      # Unset variables fall back to the production defaults in tools/deploy.sh.
+      - name: Deploy
+        env:
+          DEPLOY_SSH: ${{ vars.DEPLOY_SSH }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+          DATA_DIR: ${{ vars.DATA_DIR }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          for v in DEPLOY_SSH DEPLOY_PORT DEPLOY_DIR DATA_DIR SITE_URL; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          tools/deploy.sh ${{ inputs.dry_run == true && '--dry-run' || '' }} 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ "${{ inputs.dry_run == true }}" = true ]; then
+            echo "Dry run for \`${GITHUB_SHA::7}\`: nothing changed on the server, the list of changes is in the log." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ job.status }}" = success ]; then
+            echo "Deployed \`${GITHUB_SHA::7}\` to https://games.foxfactory.pl/neurophase/." >> "$GITHUB_STEP_SUMMARY"
+          fi

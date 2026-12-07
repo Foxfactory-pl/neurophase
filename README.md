@@ -6,12 +6,13 @@ game speed. Clear rows quickly to build **OVERDRIVE** (a time-limited score mult
 
 - three.js renderer: neon glass cells, beat-reactive hyperspace tunnel, bloom, chromatic aberration, particles
 - Keyboard, gamepad (standard mapping, rumble) and touch gestures; phone/tablet portrait and landscape layouts
-- Accounts + personal best + leaderboard (tiny Node server, built-in SQLite, no native deps)
+- Accounts + personal best + leaderboard (one small PHP file, SQLite)
 - Layered music engine: sample-accurate, segment-streamed stems with game-driven layer volumes
 
 ## Run it
 
-Requires Node ≥ 22.5 (uses `node:sqlite`). On your machine, in the repo root:
+Requires Node ≥ 22 for the build, and for the API either PHP 8.2+ with `pdo_sqlite` or Docker
+(`tools/dev-api.sh` picks whichever works). On your machine, in the repo root:
 
 ```bash
 npm install
@@ -21,8 +22,9 @@ npm run dev          # Vite on :5173 + API on :8917 (API_PORT to change)
 Open http://localhost:5173. For a phone on the same Wi‑Fi use `http://<your-LAN-IP>:5173`
 (note: browsers expose the Gamepad API only on secure origins, so gamepads work on `localhost` or HTTPS, not on a LAN IP).
 
-Production: `npm run build && npm start` (serves `dist/` + API on `PORT`/`API_PORT`, default 8917).
-Set `NEUROPHASE_SECRET` in production; otherwise a signing key is generated into `data/secret`.
+Production: https://games.foxfactory.pl/neurophase/ on the cyberfolks hosting, deployed over SSH by GitHub Actions
+on every push to `main`, or by hand with `npm run build:deploy && tools/deploy.sh`. See [docs/deploy.md](docs/deploy.md).
+The API keeps its SQLite database and token signing key in `data/` locally (outside the web root in production).
 
 Other scripts: `npm test` (game logic + tempo map), `npm run typecheck`, `node tools/smoke.mjs` (headless screenshots, needs Chromium).
 
@@ -101,8 +103,8 @@ src/audio     AudioSystem (buses, sfx, beat clock), MusicPlayer (segment streami
 src/render    three.js: cells shader, tunnel background, particles, post-processing, animations
 src/input     keyboard / gamepad / touch → actions
 src/ui        HTML overlay screens + HUD
-server/       API + static server (node:http + node:sqlite)
-tools/        placeholder audio generator, stem segmenter, headless smoke test
+server/php    API (PHP + PDO SQLite), deployed as api/ next to the game
+tools/        dev API launcher, deploy script, placeholder audio generator, stem segmenter, headless smoke test
 ```
 
 Note: scores are submitted by the client, so a determined player can fake one. Fine for personal bests; server-side
