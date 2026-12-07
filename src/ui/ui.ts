@@ -2,7 +2,7 @@ import type { MenuAction } from '../input/input';
 import { defaultGraphics, graphicsLabel, isGraphicsKey, sanitizeGraphics, stepGraphics, type GraphicsSettings } from '../render/graphics';
 
 export type ScreenName =
-  | 'loading' | 'title' | 'menu' | 'multi' | 'login' | 'account' | 'leaderboard' | 'settings' | 'sound' | 'graphics' | 'players' | 'controls' | 'pause' | 'over';
+  | 'title' | 'menu' | 'multi' | 'login' | 'account' | 'leaderboard' | 'settings' | 'sound' | 'graphics' | 'players' | 'controls' | 'pause' | 'over';
 
 export interface Settings extends GraphicsSettings {
   master: number;

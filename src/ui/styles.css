@@ -1,7 +1,6 @@
 @import '@fontsource/orbitron/500.css';
 @import '@fontsource/orbitron/800.css';
-@import '@fontsource/rajdhani/500.css';
-@import '@fontsource/rajdhani/700.css';
+/* Rajdhani is declared in index.html (public/fonts) so the boot splash can use it pre-bundle */
 
 :root {
   --cyan: #00eaff;
@@ -107,8 +106,6 @@ input.menu-item::placeholder { color: rgba(220, 225, 255, 0.4); letter-spacing: 
 .stat { font-size: 18px; letter-spacing: 0.15em; }
 .stat b { font-family: 'Orbitron'; color: var(--cyan); margin-left: 8px; }
 
-.loader { width: min(320px, 70vw); height: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-top: 20px; }
-#load-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--magenta)); box-shadow: 0 0 12px var(--cyan); transition: width 0.2s; }
 
 /* sliders */
 .slider { display: grid; grid-template-columns: 140px 1fr 42px; align-items: center; gap: 12px; width: min(420px, 90vw); text-align: left; }
