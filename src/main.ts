@@ -273,7 +273,12 @@ function onGameEvent(game: Game, e: GameEvent) {
     case 'rotate': audio.play('rotate', { rate: 0.95 + Math.random() * 0.1 }); break;
     case 'blocked': audio.play('blocked'); break;
     case 'softDrop': audio.play('softdrop'); break;
-    case 'hardDrop': audio.play('harddrop', { pan }); input.rumble(0.4, 90, seatOf(game, e.piece.player)); break;
+    case 'hardDrop':
+      audio.play('harddrop', { pan });
+      // low boom under the hit for the nuke
+      audio.play('harddrop', { rate: 0.5, gain: 0.55, delay: 0.03, pan });
+      input.rumble(0.6, 160, seatOf(game, e.piece.player));
+      break;
     case 'lock': audio.play('lock'); break;
     case 'spawn':
       if (isAnomaly(e.piece.kind)) {

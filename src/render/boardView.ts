@@ -9,6 +9,7 @@ import {
 } from './cells';
 import { Particles } from './particles';
 import { Mist } from './mist';
+import { NukeFx } from './nuke';
 import { gfx } from './graphics';
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -35,6 +36,8 @@ const easeOutBounce = (t: number) => {
 
 /** seconds a garbage cell takes to fall in */
 const GARBAGE_FALL = 0.36;
+/** seconds the hard-drop shockwave takes to run down through the stack */
+const QUAKE_LIFE = 0.55;
 
 export interface PopupSink {
   popup(text: string, sx: number, sy: number, cls?: string): void;
@@ -148,6 +151,11 @@ export class BoardView {
   private sparked: Uint8Array;
   private dying: Dying[] = [];
   private hit: Hit;
+  /** hard-drop nuke: stems/fireballs, plus a shockwave running down through the stack per column */
+  private nuke: NukeFx;
+  private quakeT: Float32Array;
+  private quakeY: Int16Array;
+  private quakeK: Float32Array;
   /** smoothed overdrive (0..1) */
   overdrive = 0;
 
@@ -167,6 +175,9 @@ export class BoardView {
     this.offDelay = new Float32Array(n);
     this.cellClock = new Float32Array(n);
     this.sparked = new Uint8Array(n);
+    this.quakeT = new Float32Array(this.W).fill(99);
+    this.quakeY = new Int16Array(this.W);
+    this.quakeK = new Float32Array(this.W);
     this.hit = { t: 1, dur: 0, step: -1, seed: 0, slices: 0, rows: 0, split: 0, gi: 0, rowJit: new Float32Array(this.H) };
 
     const board = this.uniforms;
@@ -178,6 +189,7 @@ export class BoardView {
     this.preview = new CellLayer(160, makeCellMaterial({ intensity: 0.9, board }));
     this.board.add(this.ghost.mesh, this.locked.mesh, this.dyingLayer.mesh, this.particles.points);
     worldParent.add(this.preview.mesh);
+    this.nuke = new NukeFx(this.board, this.particles);
 
     this.views = game.players.map(() => this.makeView());
 
@@ -206,6 +218,7 @@ export class BoardView {
 
   dispose() {
     this.unsubscribe();
+    this.nuke.dispose();
     this.board.parent?.remove(this.board);
     this.worldParent.remove(this.preview.mesh);
     this.board.traverse((o) => {
@@ -298,6 +311,7 @@ export class BoardView {
     const host = this.host;
     switch (e.type) {
       case 'start':
+        this.quakeT.fill(99);
         this.dropOffset.fill(0);
         this.lockFlash.fill(0);
         this.garbageOff.fill(0);
@@ -354,7 +368,7 @@ export class BoardView {
               this.particles.emit(wx + (Math.random() - 0.5) * 0.8, wy, 0.2, col, { vy: 8, spread: 1, life: 0.35, size: 0.2, gravity: 0 });
           }
         }
-        host.kick({ shake: 0.35, chroma: 0.6 });
+        this.fireNuke(e);
         break;
       }
       case 'lock': {
@@ -407,6 +421,34 @@ export class BoardView {
         this.sparked.fill(0);
         break;
     }
+  }
+
+  /** hard drop → "nuclear" blast in every column the piece occupies */
+  private fireNuke(e: Extract<GameEvent, { type: 'hardDrop' }>) {
+    const s = e.piece.kind.cycle[e.piece.r];
+    const dist = e.toY - e.fromY;
+    const k = Math.min(1, 0.35 + dist / 14);
+    // lowest/highest cell of the piece in each column it occupies
+    const span = new Map<number, { lo: number; hi: number }>();
+    for (const [cx, cy] of s.cells) {
+      const x = e.piece.x + cx, y = e.toY + cy;
+      const c = span.get(x);
+      if (!c) span.set(x, { lo: y, hi: y });
+      else { c.lo = Math.max(c.lo, y); c.hi = Math.min(c.hi, y); }
+    }
+    const cols: { x: number; bottom: number; top: number }[] = [];
+    for (const [x, c] of span) {
+      const [wx, bottom] = this.cellToWorld(x, c.lo);
+      const [, top] = this.cellToWorld(x, c.hi);
+      cols.push({ x: wx, bottom, top });
+      if (x >= 0 && x < this.W) {
+        this.quakeT[x] = 0;
+        this.quakeY[x] = c.lo;
+        this.quakeK[x] = k;
+      }
+    }
+    this.nuke.fire(cols, k, this.H / 2, lookOf(e.piece.kind).color, this.host.fxLevel);
+    this.host.kick({ shake: 0.45 + 0.4 * k, chroma: 1 + 1.4 * k, flash: 0.2 + 0.25 * k, flashColor: '#ffb04a' });
   }
 
   private onClear(e: Extract<GameEvent, { type: 'clear' }>) {
@@ -641,6 +683,8 @@ export class BoardView {
         this.rowFlashes.splice(i, 1);
       }
     }
+    this.nuke.update(dt);
+    for (let x = 0; x < this.W; x++) if (this.quakeT[x] < QUAKE_LIFE) this.quakeT[x] += dt;
     this.particles.update(dt);
     this.mist.mesh.visible = gfx.mist;
   }
@@ -687,6 +731,14 @@ export class BoardView {
           if (t >= 1) this.garbageOff[i] = 0;
         }
         this.lockFlash[i] = Math.max(0, this.lockFlash[i] - dt * 4);
+        // nuke shockwave: a bright front running down the column below the impact, jolting cells as it passes
+        let quake = 0;
+        const qt = this.quakeT[x];
+        if (qt < QUAKE_LIFE && y > this.quakeY[x]) {
+          const d = y - this.quakeY[x] - qt * 26;
+          quake = Math.exp(-d * d * 0.6) * this.quakeK[x] * (1 - qt / QUAKE_LIFE);
+          off -= quake * 0.14 * fx;
+        }
         const wy = wy0 + off;
         let power = 1;
         let time: number | undefined;
@@ -709,8 +761,8 @@ export class BoardView {
         }
         const sx = wx + rowShift;
         this.locked.pushLook(sx, wy, 0, look, {
-          flash: this.lockFlash[i] * 0.8,
-          scale: 1 - this.lockFlash[i] * 0.12,
+          flash: Math.min(1, this.lockFlash[i] * 0.8 + quake),
+          scale: 1 - this.lockFlash[i] * 0.12 + quake * 0.08,
           power,
           time,
         });
