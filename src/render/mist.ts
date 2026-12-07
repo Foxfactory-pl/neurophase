@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sharedUniforms, type BoardUniforms } from './cells';
+import { themeUniforms } from './theme';
 
 /**
  * Drifting haze veil over the back (top) of the tilted well, so pieces appear
@@ -15,8 +16,9 @@ export class Mist {
         ...sharedUniforms,
         uHit: { value: 0 },
         ...board,
-        uColor: { value: new THREE.Color('#1b1842') },
-        uGlow: { value: new THREE.Color('#5a4dff') },
+        // level theme colours (shared objects, recoloured by ThemeDirector)
+        uColor: themeUniforms.uMistColor,
+        uGlow: themeUniforms.uMistGlow,
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;

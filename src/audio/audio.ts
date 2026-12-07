@@ -71,6 +71,7 @@ export class AudioSystem {
     const musicJob = (async () => {
       try {
         this.music = await MusicPlayer.load(this.ctx, 'audio/music/manifest.json', this.musicBus);
+        this.music.setLevel(1, 0);
         await this.music.preload();
       } catch (e) {
         console.warn('music unavailable, using fallback clock', e);
@@ -118,9 +119,11 @@ export class AudioSystem {
     } else src.start();
   }
 
+  /** Start the song from the top, on the level 1 tracks. */
   startMusic() {
     this.fallbackStart = performance.now();
     this.pausedAt = null;
+    this.music?.setLevel(1, 0);
     this.music?.start();
   }
 
@@ -152,6 +155,11 @@ export class AudioSystem {
   /** Level-up drop on the music: drums duck + filter sweep for `beats` beats. */
   levelDrop(beats: number) {
     this.music?.drop((beats * 60) / this.bpm());
+  }
+
+  /** Crossfade to the level tracks for game level `level` (same song position; base layers untouched). */
+  setMusicLevel(level: number, fade?: number) {
+    this.music?.setLevel(level, fade);
   }
 
   setSignals(s: MusicSignals) {

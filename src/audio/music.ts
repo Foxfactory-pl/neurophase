@@ -12,6 +12,12 @@ import { TempoMap, type TempoPoint } from './tempo';
  * Layer gain is driven by game signals through a simple rule:
  *   gain = volume * max(base, ramp(progress), ramp(combo), ramp(danger))
  * where ramp([a, b]) goes 0→1 as the signal goes a→b.
+ *
+ * Level tracks: a layer with `levels` is only heard while the music level (setLevel) is one of
+ * them; a layer without is heard on every level (e.g. the kick). All layers share one clock, so a
+ * level's track always comes in at the same song position as the base layers. Levels above the
+ * highest one any layer names use that highest level's tracks. Silent level layers are not
+ * streamed; the next level's layers are kept fetched so switching is instant.
  */
 
 export interface LayerGainRule {
@@ -26,6 +32,8 @@ export interface LayerDef {
   volume?: number;
   segments: string[];
   gain?: LayerGainRule;
+  /** game levels this layer plays on; omitted = every level */
+  levels?: number[];
 }
 
 export interface MusicManifest {
@@ -95,17 +103,45 @@ export function toneCutoff(lift: number): number {
   return TONE_BASE * Math.pow(FILTER_OPEN / TONE_BASE, k);
 }
 
+/** Highest level any layer is tagged with (0 = no level tracks). */
+export function maxLayerLevel(defs: LayerDef[]): number {
+  return Math.max(0, ...defs.flatMap((d) => d.levels ?? []));
+}
+
+/** Music level used for a game level: levels past the last tagged one reuse its tracks. */
+export function musicLevelFor(defs: LayerDef[], level: number): number {
+  const max = maxLayerLevel(defs);
+  return max ? Math.max(1, Math.min(level, max)) : level;
+}
+
+/** Whether a layer is heard at music level `level` (null = every layer, e.g. the library mixer). */
+export function layerOnLevel(def: LayerDef, level: number | null): boolean {
+  return level === null || !def.levels?.length || def.levels.includes(level);
+}
+
 /** Layers ducked by drop(): matched by id. */
 const DRUM_LAYER = /drum|kick|perc|beat|hat|snare/i;
 
 interface Layer {
   def: LayerDef;
   gain: GainNode;
-  /** extra gain stage after `gain`, used by drop() so setSignals() can't fight it */
+  /** level gate after `gain`: 1 while the layer's level is on, crossfaded by setLevel() */
+  gate: GainNode;
+  /** extra gain stage after `gate`, used by drop() so setSignals() can't fight it */
   duck: GainNode;
   buffers: Map<number, AudioBuffer>;
   loading: Map<number, Promise<AudioBuffer | null>>;
+  /** heard on the current level */
+  on: boolean;
+  /** still sounding until this context time (fading out after its level ended) */
+  audibleUntil: number;
+  /** fetched ahead (the next level's tracks) though not playing */
+  warm: boolean;
+  sources: AudioBufferSourceNode[];
 }
+
+/** seconds of the level crossfade */
+const LEVEL_FADE = 2;
 
 export class MusicPlayer {
   readonly tempo: TempoMap;
@@ -127,8 +163,9 @@ export class MusicPlayer {
   private songStart = 0;
   /** index (absolute, across loops) of the next segment to schedule */
   private nextSeg = 0;
-  private sources: AudioBufferSourceNode[] = [];
   private schedTimer = 0;
+  /** current music level; null = every layer on */
+  private level: number | null = null;
 
   constructor(
     private ctx: AudioContext,
@@ -159,11 +196,111 @@ export class MusicPlayer {
     this.filter.connect(this.reverbSend).connect(verb).connect(destination);
     this.layers = manifest.layers.map((def) => {
       const gain = ctx.createGain();
+      const gate = ctx.createGain();
       const duck = ctx.createGain();
       gain.gain.value = 0;
-      gain.connect(duck).connect(this.out);
-      return { def, gain, duck, buffers: new Map(), loading: new Map() };
+      gain.connect(gate).connect(duck).connect(this.out);
+      return { def, gain, gate, duck, buffers: new Map(), loading: new Map(), on: true, audibleUntil: 0, warm: false, sources: [] };
     });
+  }
+
+  /** whether a layer must be scheduled right now */
+  private live(l: Layer) {
+    return l.on || l.audibleUntil > this.ctx.currentTime;
+  }
+
+  /** whether a layer's segments should be fetched */
+  private wanted(l: Layer) {
+    return this.live(l) || l.warm;
+  }
+
+  /**
+   * Switch to the tracks of game level `level` (null = all layers, e.g. a mixer). Layers of the
+   * new level fade in at the current song position, the old level's fade out; untagged layers
+   * keep playing untouched. `fade` 0 switches instantly (use before start()).
+   */
+  setLevel(level: number | null, fade = LEVEL_FADE) {
+    const lv = level === null ? null : musicLevelFor(this.layerDefs, level);
+    if (lv === this.level) {
+      this.markWarm();
+      return;
+    }
+    this.level = lv;
+    const t = this.ctx.currentTime;
+    for (const l of this.layers) {
+      const on = layerOnLevel(l.def, lv);
+      if (on === l.on) continue;
+      l.on = on;
+      const g = l.gate.gain;
+      g.cancelScheduledValues(t);
+      if (fade <= 0 || !this.playing) {
+        g.setValueAtTime(on ? 1 : 0, t);
+        l.audibleUntil = 0;
+        if (!on) this.stopLayer(l, t);
+      } else {
+        g.setValueAtTime(g.value, t);
+        g.linearRampToValueAtTime(on ? 1 : 0, t + fade);
+        if (on) this.joinNow(l);
+        else {
+          l.audibleUntil = t + fade;
+          this.stopLayer(l, t + fade + 0.05);
+        }
+      }
+    }
+    this.markWarm();
+  }
+
+  /** the next level's layers stay fetched so its switch is instant */
+  private markWarm() {
+    const next = this.level === null ? null : musicLevelFor(this.layerDefs, this.level + 1);
+    for (const l of this.layers) l.warm = next !== null && !l.on && layerOnLevel(l.def, next);
+    if (this.playing) {
+      const idx = this.currentSegIndex();
+      for (const l of this.layers) if (l.warm) for (let a = 0; a <= 1; a++) this.fetchSeg(l, (idx + a) % this.segCount);
+    }
+  }
+
+  private stopLayer(l: Layer, at: number) {
+    const old = l.sources;
+    l.sources = [];
+    for (const s of old) {
+      try {
+        s.stop(at);
+      } catch {
+        /* already stopped */
+      }
+    }
+  }
+
+  /** segment index (within the loop) playing now */
+  private currentSegIndex() {
+    const abs = Math.max(0, Math.floor((this.ctx.currentTime - this.songStart) / this.seg));
+    return abs % this.segCount;
+  }
+
+  /** a layer that just came on joins every segment already scheduled, from the current position */
+  private joinNow(l: Layer) {
+    if (!this.playing) return;
+    const now = this.ctx.currentTime;
+    const loop = this.manifest.loop !== false;
+    for (let abs = Math.max(0, Math.floor((now - this.songStart) / this.seg)); abs < this.nextSeg; abs++) {
+      if (!loop && abs >= this.segCount) break;
+      this.scheduleLayerSeg(l, abs);
+    }
+  }
+
+  private scheduleLayerSeg(layer: Layer, abs: number) {
+    const idx = abs % this.segCount;
+    const when = this.songStart + abs * this.seg;
+    if (!layer.on && when >= layer.audibleUntil) return; // fading out: nothing past the fade
+    const buf = layer.buffers.get(idx);
+    if (buf) this.playSeg(layer, buf, when);
+    else {
+      // not ready: join late (still in sync) once decoded
+      this.fetchSeg(layer, idx).then((b) => {
+        if (b && this.playing && this.live(layer) && when + this.seg > this.ctx.currentTime) this.playSeg(layer, b, when);
+      });
+    }
   }
 
   static async load(ctx: AudioContext, url: string, destination: AudioNode): Promise<MusicPlayer> {
@@ -176,8 +313,9 @@ export class MusicPlayer {
 
   /** Fetch + decode the first segments so start() is instant. */
   async preload() {
-    await Promise.all(this.layers.map((l) => this.fetchSeg(l, 0)));
-    if (this.segCount > 1) this.layers.forEach((l) => this.fetchSeg(l, 1));
+    const ls = this.layers.filter((l) => this.wanted(l));
+    await Promise.all(ls.map((l) => this.fetchSeg(l, 0)));
+    if (this.segCount > 1) ls.forEach((l) => this.fetchSeg(l, 1));
   }
 
   private fetchSeg(layer: Layer, i: number): Promise<AudioBuffer | null> {
@@ -221,6 +359,12 @@ export class MusicPlayer {
     this.out.gain.setValueAtTime(0, this.ctx.currentTime);
     this.out.gain.linearRampToValueAtTime(1, this.songStart + fadeIn);
     this.resetDrop();
+    const t = this.ctx.currentTime;
+    for (const l of this.layers) {
+      l.gate.gain.cancelScheduledValues(t);
+      l.gate.gain.setValueAtTime(l.on ? 1 : 0, t);
+      l.audibleUntil = 0;
+    }
     this.schedule();
     this.schedTimer = window.setInterval(() => this.schedule(), 500);
   }
@@ -233,15 +377,7 @@ export class MusicPlayer {
     this.out.gain.cancelScheduledValues(t);
     this.out.gain.setValueAtTime(this.out.gain.value, t);
     this.out.gain.linearRampToValueAtTime(0, t + fade);
-    const old = this.sources;
-    this.sources = [];
-    for (const s of old) {
-      try {
-        s.stop(t + fade + 0.05);
-      } catch {
-        /* already stopped */
-      }
-    }
+    for (const l of this.layers) this.stopLayer(l, t + fade + 0.05);
   }
 
   private schedule() {
@@ -252,26 +388,16 @@ export class MusicPlayer {
       const abs = this.nextSeg;
       if (!loop && abs >= this.segCount) break;
       const idx = abs % this.segCount;
-      const when = this.songStart + abs * this.seg;
-      for (const layer of this.layers) {
-        const buf = layer.buffers.get(idx);
-        if (buf) this.playSeg(layer, buf, when);
-        else {
-          // not ready: join late (still in sync) once decoded
-          this.fetchSeg(layer, idx).then((b) => {
-            if (b && this.playing && this.songStart + abs * this.seg + this.seg > this.ctx.currentTime)
-              this.playSeg(layer, b, when);
-          });
-        }
-      }
+      for (const layer of this.layers) if (this.live(layer)) this.scheduleLayerSeg(layer, abs);
       this.nextSeg++;
-      // evict and prefetch
+      // evict and prefetch (silent layers of other levels hold nothing)
       for (const layer of this.layers) {
+        const want = this.wanted(layer);
         for (const k of layer.buffers.keys()) {
           const dist = (idx - k + this.segCount) % this.segCount;
-          if (dist > 1 && dist < this.segCount - LOOKAHEAD_SEGMENTS) layer.buffers.delete(k);
+          if (!want || (dist > 1 && dist < this.segCount - LOOKAHEAD_SEGMENTS)) layer.buffers.delete(k);
         }
-        for (let a = 1; a <= LOOKAHEAD_SEGMENTS; a++) this.fetchSeg(layer, (idx + a) % this.segCount);
+        if (want) for (let a = 1; a <= LOOKAHEAD_SEGMENTS; a++) this.fetchSeg(layer, (idx + a) % this.segCount);
       }
     }
   }
@@ -292,10 +418,11 @@ export class MusicPlayer {
       if (dur <= 0) return;
     }
     src.start(at, offset, dur);
-    this.sources.push(src);
+    if (!layer.on && layer.audibleUntil > 0) src.stop(Math.max(at, layer.audibleUntil) + 0.05);
+    layer.sources.push(src);
     src.onended = () => {
-      const i = this.sources.indexOf(src);
-      if (i >= 0) this.sources.splice(i, 1);
+      const i = layer.sources.indexOf(src);
+      if (i >= 0) layer.sources.splice(i, 1);
       src.disconnect();
     };
   }
@@ -375,7 +502,7 @@ export class MusicPlayer {
   /** Smoothly steer layer volumes from game state. */
   setSignals(s: MusicSignals, smoothing = 0.6) {
     for (const l of this.layers) this.setLayerGain(l.def.id, layerGain(l.def, s) * (l.def.volume ?? 1), smoothing);
-    this.setToneLift(filterLift(this.layerDefs, s));
+    this.setToneLift(filterLift(this.layers.filter((l) => l.on).map((l) => l.def), s));
   }
 
   /** Steer the tone filter from a lift (0 = resting haze, ≥TONE_FULL_LIFT = open). Opens fast, closes slowly. */

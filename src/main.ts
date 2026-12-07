@@ -10,6 +10,7 @@ import { GameRenderer } from './render/renderer';
 import { UI, type ScreenName } from './ui/ui';
 import { SeatSettings } from './ui/seats';
 import { bootDone, bootProgress, bootStart } from './ui/boot';
+import { installDebugTriggers } from './debug';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -164,6 +165,7 @@ function startGame(next: GameMode = mode) {
   useGames(gamesFor(mode), mode);
   ui.hideAll();
   audio.startMusic();
+  renderer.theme.setLevel(1, { solo: mode.layout === 'solo' });
   if (battle) battle.start(audio.beat(), mode.rules);
   else game.start(audio.beat(), mode.rules);
   phase = 'playing';
@@ -202,7 +204,9 @@ function toMenu() {
   // the menu always shows the classic well behind it
   const menuMode: GameMode = MODES[DEFAULT_MODE];
   useGames(gamesFor(menuMode), menuMode);
+  renderer.theme.setLevel(1);
   if (!audio.music?.isPlaying) audio.startMusic();
+  else audio.setMusicLevel(1);
   refreshWho();
   ui.show('menu');
 }
@@ -282,6 +286,8 @@ function onGameEvent(game: Game, e: GameEvent) {
       break;
     case 'lock': audio.play('lock'); break;
     case 'spawn':
+      // level 5 (black & white): every new piece flips the whole look
+      if (!battle) renderer.theme.flip();
       if (isAnomaly(e.piece.kind)) {
         audio.play('anomaly', { pan: pan + (e.piece.x / game.board.w - 0.5) * (battle ? 0.3 : 0.6) });
         ui.anomalyBanner({ fx: ui.settings.fx });
@@ -317,6 +323,9 @@ function onGameEvent(game: Game, e: GameEvent) {
         audio.play('drop_small', { pan });
         break;
       }
+      // classic / co-op: every level has its own look and its own tracks (base layers keep going)
+      renderer.theme.setLevel(e.level, { solo: mode.layout === 'solo' });
+      audio.setMusicLevel(e.level);
       audio.play('drop');
       audio.levelDrop(game.rules.levelUpSlowmo.beats);
       {
@@ -535,6 +544,9 @@ function frame(now: number) {
   ui.show('title');
   bootDone();
 })();
+
+// test triggers (next level, anomaly): localhost / dev server only, see debug.ts
+installDebugTriggers(() => (phase === 'playing' ? game : null), $('#h-level').parentElement!);
 
 // debug handle for automated smoke tests (dev builds only)
 if (import.meta.env.DEV) {

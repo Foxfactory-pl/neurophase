@@ -11,12 +11,17 @@ import { Particles } from './particles';
 import { Mist } from './mist';
 import { PlasmaFx } from './plasma';
 import { gfx } from './graphics';
+import { onInvert, themeState, themeUniforms } from './theme';
 
 const WHITE = new THREE.Color(1, 1, 1);
-export const GLITCH_A = new THREE.Color('#00fff0');
-export const GLITCH_B = new THREE.Color('#ff1fbf');
+/** RGB-split echo colours: live theme colours (theme.ts recolours them in place) */
+export const GLITCH_A = themeState.glitch[0];
+export const GLITCH_B = themeState.glitch[1];
 const HIT_RED = new THREE.Color(2.2, 0.15, 0.25);
-const SPARK_COLORS = [new THREE.Color('#bfffff'), new THREE.Color('#00fff0'), new THREE.Color(1.6, 1.6, 1.8), new THREE.Color('#b6ff3a'), new THREE.Color('#ff1fbf')];
+const SPARK_COLORS = themeState.sparks;
+const sparkTmp = new THREE.Color();
+/** spark colour i; the third one is the HDR "white-hot" spark (boosted past 1 so bloom catches it) */
+const sparkColor = (i: number) => (i === 2 ? sparkTmp.copy(SPARK_COLORS[2]).multiplyScalar(1.6) : SPARK_COLORS[i]);
 /** cheap deterministic 0..1 hash (for quantized-time glitch decisions) */
 const hash1 = (n: number) => {
   const x = Math.sin(n) * 43758.5453;
@@ -132,6 +137,9 @@ export class BoardView {
   private preview: CellLayer;
   private frame = new THREE.Group();
   private frameMat: THREE.ShaderMaterial;
+  private gridMat!: THREE.LineBasicMaterial;
+  private backMat!: THREE.MeshBasicMaterial;
+  private offInvert: () => void = () => {};
   private views: PieceView[];
   private rowFlashes: { mesh: THREE.Mesh; t: number }[] = [];
   private mist: Mist;
@@ -197,13 +205,36 @@ export class BoardView {
     this.board.add(this.mist.mesh);
 
     this.frameMat = new THREE.ShaderMaterial({
-      uniforms: { ...sharedUniforms, ...board, uColor: { value: new THREE.Color('#5a7dff') } },
-      vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `
-        uniform vec3 uColor; uniform float uTime, uBeatPulse, uOverdrive, uDanger, uHit; varying vec3 vW;
+      uniforms: { ...sharedUniforms, ...board, ...themeUniforms },
+      vertexShader: `
+        uniform float uBeatPulse, uFrameBlink, uFrameAggro;
+        varying vec3 vW;
         void main(){
-          float flow = 0.5 + 0.5 * sin(vW.y * 1.2 - uTime * 6.0 + vW.x);
-          vec3 c = uColor * (0.7 + 0.8 * uBeatPulse + 0.4 * flow);
+          // the thin axes of each bar thicken on the beat (blinking / aggressive themes)
+          float k = (uFrameAggro * 2.2 + uFrameBlink * 1.2) * uBeatPulse * uBeatPulse;
+          vec3 p = position * mix(vec3(1.0), vec3(1.0 + k), step(abs(position), vec3(0.1)));
+          vec4 w = modelMatrix * vec4(p, 1.);
+          vW = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }`,
+      fragmentShader: `
+        uniform vec3 uFrameColor, uFrameColor2;
+        uniform float uTime, uBeat, uBeatPulse, uOverdrive, uDanger, uHit, uFrameSpeed, uFrameBlink, uFrameAggro, uFrameRainbow;
+        varying vec3 vW;
+        float h1(float n) { return fract(sin(n) * 43758.5453); }
+        void main(){
+          float flow = 0.5 + 0.5 * sin(vW.y * 1.2 - uTime * 6.0 * uFrameSpeed + vW.x);
+          vec3 base = mix(uFrameColor, uFrameColor2, 0.5 + 0.5 * sin(vW.y * 0.35 + uTime * 1.3 * uFrameSpeed));
+          vec3 c = base * (0.7 + 0.8 * uBeatPulse + 0.4 * flow);
+          // blink: dark between beats, a hard flash on each one
+          c = mix(c, base * (0.12 + 2.8 * uBeatPulse * uBeatPulse), uFrameBlink);
+          // aggressive: saw-tooth segments racing round the frame, jumping on the beat, plus jitter
+          float seg = fract(vW.y * 0.55 + vW.x * 0.3 - uTime * 3.2 * uFrameSpeed - floor(uBeat) * 0.37);
+          float saw = smoothstep(0.0, 0.04, seg) * smoothstep(0.45, 0.15, seg);
+          float jit = step(0.72, h1(floor(vW.y * 3.0 + vW.x * 2.0) * 91.3 + floor(uTime * 22.0)));
+          c = mix(c, base * (0.18 + 2.6 * saw + 1.2 * jit * uBeatPulse), uFrameAggro);
+          // rainbow: hues running along the frame
+          c = mix(c, (0.6 + 0.6 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + uTime * 0.5 * uFrameSpeed + vW.y * 0.08))) * (0.8 + 0.6 * uBeatPulse), uFrameRainbow);
           c = mix(c, vec3(1.0, 0.15, 0.3) * (1.0 + flow), uDanger * 0.8);
           c = mix(c, 0.6 + 0.6 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + uTime * 0.4 + vW.y * 0.05)), uOverdrive * 0.8);
           c = mix(c, vec3(2.8, 0.06, 0.08) * (0.8 + 0.4 * flow), uHit);
@@ -213,11 +244,20 @@ export class BoardView {
     this.buildFrame();
     this.board.add(this.frame);
 
+    // the light side of level 5: additive glows vanish on white, so they switch to normal blending
+    const ghostMat = this.ghost.mesh.material as THREE.ShaderMaterial;
+    this.offInvert = onInvert((inv) => {
+      ghostMat.blending = inv ? THREE.NormalBlending : THREE.AdditiveBlending;
+      this.gridMat.blending = inv ? THREE.NormalBlending : THREE.AdditiveBlending;
+      this.particles.setInverted(inv);
+    });
+
     this.unsubscribe = game.on((e) => this.onEvent(e));
   }
 
   dispose() {
     this.unsubscribe();
+    this.offInvert();
     this.plasma.dispose();
     this.board.parent?.remove(this.board);
     this.worldParent.remove(this.preview.mesh);
@@ -291,16 +331,12 @@ export class BoardView {
     for (let y = 0; y <= h; y++) pts.push(-w / 2, y - h / 2, -0.5, w / 2, y - h / 2, -0.5);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const grid = new THREE.LineSegments(
-      g,
-      new THREE.LineBasicMaterial({ color: new THREE.Color('#2a3a8a'), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
+    this.gridMat = new THREE.LineBasicMaterial({ color: themeState.grid.clone(), transparent: true, opacity: themeState.gridOpacity, blending: THREE.AdditiveBlending, depthWrite: false });
+    const grid = new THREE.LineSegments(g, this.gridMat);
     this.frame.add(grid);
     // dark glass backing so pieces read clearly against the tunnel
-    const back = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ color: 0x02010a, transparent: true, opacity: 0.8, depthWrite: false }),
-    );
+    this.backMat = new THREE.MeshBasicMaterial({ color: themeState.back.clone(), transparent: true, opacity: themeState.backOpacity, depthWrite: false });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.backMat);
     back.position.z = -0.55;
     back.renderOrder = -10;
     this.frame.add(back);
@@ -403,11 +439,11 @@ export class BoardView {
       }
       case 'levelUp':
         // the "LEVEL N" banner itself is DOM (UI.levelBanner); this is the 3D side of the hit
-        host.kick({ flash: 1, flashColor: '#7d5cff', shake: 0.7, chroma: 3 });
+        host.kick({ flash: 1, flashColor: themeState.flash.level, shake: 0.7, chroma: 3 });
         break;
       case 'overdrive':
         if (e.on) {
-          host.kick({ flash: 0.8, flashColor: '#ff2bd6', chroma: 1.5 });
+          host.kick({ flash: 0.8, flashColor: themeState.flash.overdrive, chroma: 1.5 });
           const [sx, sy] = this.project(0, 0);
           host.popups.popup('OVERDRIVE', sx, sy, 'overdrive');
         }
@@ -479,7 +515,7 @@ export class BoardView {
     }
     const n = e.rows.length;
     this.host.kick({ shake: 0.25 + n * 0.15, chroma: 0.8 + n * 0.4 });
-    if (n >= 3 || e.allClear) this.host.kick({ flash: 0.5 + n * 0.1, flashColor: n >= 4 ? '#ffffff' : '#00eaff' });
+    if (n >= 3 || e.allClear) this.host.kick({ flash: 0.5 + n * 0.1, flashColor: n >= 4 ? themeState.flash.quad : themeState.flash.clear });
     const [, wy] = this.cellToWorld(0, e.rows[Math.floor(e.rows.length / 2)]);
     const [sx, sy] = this.project(0, wy);
     const label = e.allClear ? 'ALL CLEAR' : ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD', 'PENTA'][Math.min(n, 5)];
@@ -488,7 +524,7 @@ export class BoardView {
     if (e.chain >= 2) {
       // chain bonus: call-out in the upper part of the well, a hit that grows with the chain
       const k = Math.min(1, (e.chain - 1) / 6);
-      this.host.kick({ chroma: 1.2 + k * 2.5, shake: 0.2 + k * 0.4, flash: 0.25 + k * 0.4, flashColor: '#ff2bd6' });
+      this.host.kick({ chroma: 1.2 + k * 2.5, shake: 0.2 + k * 0.4, flash: 0.25 + k * 0.4, flashColor: themeState.flash.chain });
       const [, cy] = this.cellToWorld(0, Math.round(this.H * 0.28));
       const [cx2, cy2] = this.project(0, cy);
       this.host.popups.chain?.(e.chain, cx2, cy2);
@@ -580,7 +616,7 @@ export class BoardView {
     for (let k = 0; k < count; k++) {
       const a = Math.random() * Math.PI * 2;
       const v = speed * (0.4 + Math.random() * 0.6);
-      this.particles.emit(x, y, z, SPARK_COLORS[Math.floor(Math.random() * SPARK_COLORS.length)], {
+      this.particles.emit(x, y, z, sparkColor(Math.floor(Math.random() * SPARK_COLORS.length)), {
         vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: (Math.random() - 0.3) * v * 0.4,
         spread: 0.3, life: 0.22 + Math.random() * 0.12, size: 0.1 + Math.random() * 0.1, drag: 7, gravity: -3,
       });
@@ -594,7 +630,7 @@ export class BoardView {
     const nx = -dy / len, ny = dx / len;
     const segs = Math.max(4, Math.round(len * 6));
     let off = 0;
-    const col = Math.random() < 0.5 ? SPARK_COLORS[0] : SPARK_COLORS[2];
+    const col = (Math.random() < 0.5 ? SPARK_COLORS[0] : sparkColor(2)).clone();
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       off = (off + (Math.random() - 0.5) * 0.35) * 0.8 * Math.sin(t * Math.PI + 0.2);
@@ -688,6 +724,10 @@ export class BoardView {
     for (let x = 0; x < this.W; x++) if (this.quakeT[x] < QUAKE_LIFE) this.quakeT[x] += dt;
     this.particles.update(dt);
     this.mist.mesh.visible = gfx.mist;
+    this.gridMat.color.copy(themeState.grid);
+    this.gridMat.opacity = themeState.gridOpacity;
+    this.backMat.color.copy(themeState.back);
+    this.backMat.opacity = themeState.backOpacity;
   }
 
   /** 0..1 stack danger as the visuals use it */
