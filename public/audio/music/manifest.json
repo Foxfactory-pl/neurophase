@@ -1,0 +1,50 @@
+{
+  "$comment": "Layered music. All layers play in sync; each layer gain is driven by game signals (progress 0..1, combo count, danger 0..1). See README \"Music\".",
+  "tempo": [
+    {
+      "t": 0,
+      "bpm": 128
+    }
+  ],
+  "loop": true,
+  "segmentSeconds": 15,
+  "pad": 0,
+  "layers": [
+    {
+      "id": "synth",
+      "volume": 0.85,
+      "segments": [
+        "placeholder/synth.wav"
+      ],
+      "gain": {
+        "base": 0.55,
+        "progress": [
+          0,
+          0.3
+        ],
+        "combo": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "id": "drums",
+      "volume": 0.9,
+      "segments": [
+        "placeholder/drums.wav"
+      ],
+      "gain": {
+        "base": 0.3,
+        "progress": [
+          0.05,
+          0.25
+        ],
+        "combo": [
+          1,
+          2
+        ]
+      }
+    }
+  ]
+}

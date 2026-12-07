@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#05020f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>NEUROPHASE</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="gl"></canvas>
+    <div id="touch"></div>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-block hud-score">
+        <div class="lbl">SCORE</div>
+        <div class="val" id="h-score">0</div>
+        <div class="sub">BEST <span id="h-best">0</span></div>
+      </div>
+      <div class="hud-row">
+        <div class="hud-block"><div class="lbl">LEVEL</div><div class="val sm" id="h-level">1</div></div>
+        <div class="hud-block"><div class="lbl">LINES</div><div class="val sm" id="h-lines">0</div></div>
+        <div class="hud-block"><div class="lbl">BPM</div><div class="val sm" id="h-bpm">128</div></div>
+      </div>
+      <div class="hud-block combo" id="h-combo">
+        <div class="lbl">OVERDRIVE <span id="h-mult">×1.0</span></div>
+        <div class="bar"><div class="fill" id="h-combo-fill"></div></div>
+      </div>
+      <div class="beat-dots" id="h-beats"><i></i><i></i><i></i><i></i></div>
+    </div>
+    <div id="next-label" class="hidden">NEXT</div>
+    <button id="pause-btn" class="hidden" aria-label="Pause">❚❚</button>
+    <div id="popups"></div>
+
+    <!-- Screens -->
+    <div id="screens">
+      <section class="screen" data-screen="loading">
+        <h1 class="logo glitch" data-text="NEUROPHASE">NEUROPHASE</h1>
+        <div class="loader"><div id="load-fill"></div></div>
+        <p class="hint" id="load-text">SYNCHRONISING NEURAL LINK…</p>
+      </section>
+
+      <section class="screen" data-screen="title">
+        <h1 class="logo glitch" data-text="NEUROPHASE">NEUROPHASE</h1>
+        <p class="tagline">ENTER THE PHASE</p>
+        <button class="menu-item big pulse" data-action="enter">PRESS TO START</button>
+        <p class="hint device-hint"></p>
+      </section>
+
+      <section class="screen" data-screen="menu">
+        <h1 class="logo small glitch" data-text="NEUROPHASE">NEUROPHASE</h1>
+        <p class="who" id="who"></p>
+        <nav>
+          <button class="menu-item" data-action="play">PLAY</button>
+          <button class="menu-item" data-action="account" id="btn-account">LOG IN</button>
+          <button class="menu-item" data-action="leaderboard">LEADERBOARD</button>
+          <button class="menu-item" data-action="settings">SETTINGS</button>
+          <button class="menu-item" data-action="controls">CONTROLS</button>
+        </nav>
+      </section>
+
+      <section class="screen" data-screen="login">
+        <h2>NEURAL ID</h2>
+        <form id="login-form" autocomplete="on">
+          <input class="menu-item" id="f-user" name="username" placeholder="USERNAME" autocomplete="username" maxlength="20" />
+          <input class="menu-item" id="f-pass" name="password" type="password" placeholder="PASSWORD" autocomplete="current-password" />
+          <p class="error" id="login-error"></p>
+          <button class="menu-item" type="submit" data-action="login">LOG IN</button>
+          <button class="menu-item" type="button" data-action="register">CREATE ACCOUNT</button>
+          <button class="menu-item ghost" type="button" data-action="back">BACK</button>
+        </form>
+      </section>
+
+      <section class="screen" data-screen="account">
+        <h2>NEURAL ID</h2>
+        <p class="who big" id="acc-name"></p>
+        <p class="stat">PERSONAL BEST <b id="acc-best">0</b></p>
+        <nav>
+          <button class="menu-item" data-action="logout">LOG OUT</button>
+          <button class="menu-item ghost" data-action="back">BACK</button>
+        </nav>
+      </section>
+
+      <section class="screen" data-screen="leaderboard">
+        <h2>HALL OF PHASE</h2>
+        <ol id="lb-list" class="lb"></ol>
+        <button class="menu-item ghost" data-action="back">BACK</button>
+      </section>
+
+      <section class="screen" data-screen="settings">
+        <h2>SETTINGS</h2>
+        <div class="slider menu-item" tabindex="0" data-setting="master"><span>MASTER</span><div class="track"><div class="knob"></div></div><b></b></div>
+        <div class="slider menu-item" tabindex="0" data-setting="music"><span>MUSIC</span><div class="track"><div class="knob"></div></div><b></b></div>
+        <div class="slider menu-item" tabindex="0" data-setting="sfx"><span>SFX</span><div class="track"><div class="knob"></div></div><b></b></div>
+        <div class="slider menu-item" tabindex="0" data-setting="fx"><span>VISUAL FX</span><div class="track"><div class="knob"></div></div><b></b></div>
+        <button class="menu-item ghost" data-action="back">BACK</button>
+      </section>
+
+      <section class="screen" data-screen="controls">
+        <h2>CONTROLS</h2>
+        <div class="controls-grid">
+          <div><h3>KEYBOARD</h3>
+            <p><kbd>←</kbd><kbd>→</kbd> move</p>
+            <p><kbd>↑</kbd>/<kbd>X</kbd> rotate · <kbd>Z</kbd> rotate back</p>
+            <p><kbd>↓</kbd> soft drop · <kbd>SPACE</kbd> hard drop</p>
+            <p><kbd>ESC</kbd> pause</p>
+          </div>
+          <div><h3>GAMEPAD</h3>
+            <p>D-pad / stick: move, ↓ soft drop</p>
+            <p><kbd>A</kbd>/<kbd>RB</kbd> rotate · <kbd>B</kbd>/<kbd>LB</kbd> rotate back</p>
+            <p><kbd>↑</kbd>/<kbd>Y</kbd>/<kbd>RT</kbd> hard drop</p>
+            <p><kbd>START</kbd> pause</p>
+          </div>
+          <div><h3>TOUCH</h3>
+            <p>Drag sideways: move</p>
+            <p>Tap: rotate (left third: back)</p>
+            <p>Drag down: soft drop · Flick down: hard drop</p>
+          </div>
+        </div>
+        <p class="hint">Pieces jump one row on the beat. Clear lines fast to build OVERDRIVE.</p>
+        <button class="menu-item ghost" data-action="back">BACK</button>
+      </section>
+
+      <section class="screen" data-screen="pause">
+        <h2>PAUSED</h2>
+        <nav>
+          <button class="menu-item" data-action="resume">RESUME</button>
+          <button class="menu-item" data-action="restart">RESTART</button>
+          <button class="menu-item" data-action="settings">SETTINGS</button>
+          <button class="menu-item ghost" data-action="quit">QUIT TO MENU</button>
+        </nav>
+      </section>
+
+      <section class="screen" data-screen="over">
+        <h2 class="glitch" data-text="SIGNAL LOST">SIGNAL LOST</h2>
+        <p class="new-best hidden" id="over-best-flag">NEW PERSONAL BEST</p>
+        <div class="final-score" id="over-score">0</div>
+        <div class="over-stats">
+          <span>LEVEL <b id="over-level">1</b></span>
+          <span>LINES <b id="over-lines">0</b></span>
+          <span>MAX COMBO <b id="over-combo">0</b></span>
+          <span>BEST <b id="over-best">0</b></span>
+        </div>
+        <p class="hint" id="over-note"></p>
+        <nav>
+          <button class="menu-item" data-action="play">PLAY AGAIN</button>
+          <button class="menu-item ghost" data-action="quit">MENU</button>
+        </nav>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
