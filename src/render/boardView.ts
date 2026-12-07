@@ -9,7 +9,7 @@ import {
 } from './cells';
 import { Particles } from './particles';
 import { Mist } from './mist';
-import { NukeFx } from './nuke';
+import { PlasmaFx } from './plasma';
 import { gfx } from './graphics';
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -151,8 +151,8 @@ export class BoardView {
   private sparked: Uint8Array;
   private dying: Dying[] = [];
   private hit: Hit;
-  /** hard-drop nuke: stems/fireballs, plus a shockwave running down through the stack per column */
-  private nuke: NukeFx;
+  /** hard-drop plasma cannon: bolts down the columns, plus a shockwave running down through the stack per column */
+  private plasma: PlasmaFx;
   private quakeT: Float32Array;
   private quakeY: Int16Array;
   private quakeK: Float32Array;
@@ -189,7 +189,7 @@ export class BoardView {
     this.preview = new CellLayer(160, makeCellMaterial({ intensity: 0.9, board }));
     this.board.add(this.ghost.mesh, this.locked.mesh, this.dyingLayer.mesh, this.particles.points);
     worldParent.add(this.preview.mesh);
-    this.nuke = new NukeFx(this.board, this.particles);
+    this.plasma = new PlasmaFx(this.board, this.particles);
 
     this.views = game.players.map(() => this.makeView());
 
@@ -218,7 +218,7 @@ export class BoardView {
 
   dispose() {
     this.unsubscribe();
-    this.nuke.dispose();
+    this.plasma.dispose();
     this.board.parent?.remove(this.board);
     this.worldParent.remove(this.preview.mesh);
     this.board.traverse((o) => {
@@ -368,7 +368,7 @@ export class BoardView {
               this.particles.emit(wx + (Math.random() - 0.5) * 0.8, wy, 0.2, col, { vy: 8, spread: 1, life: 0.35, size: 0.2, gravity: 0 });
           }
         }
-        this.fireNuke(e);
+        this.firePlasma(e);
         break;
       }
       case 'lock': {
@@ -423,8 +423,8 @@ export class BoardView {
     }
   }
 
-  /** hard drop → "nuclear" blast in every column the piece occupies */
-  private fireNuke(e: Extract<GameEvent, { type: 'hardDrop' }>) {
+  /** hard drop → a white plasma bolt down every column the piece occupies, from where it was dropped */
+  private firePlasma(e: Extract<GameEvent, { type: 'hardDrop' }>) {
     const s = e.piece.kind.cycle[e.piece.r];
     const dist = e.toY - e.fromY;
     const k = Math.min(1, 0.35 + dist / 14);
@@ -439,7 +439,8 @@ export class BoardView {
     const cols: { x: number; bottom: number; top: number }[] = [];
     for (const [x, c] of span) {
       const [wx, bottom] = this.cellToWorld(x, c.lo);
-      const [, top] = this.cellToWorld(x, c.hi);
+      // the shot starts where the piece's top cell in this column was before the drop
+      const [, top] = this.cellToWorld(x, Math.max(0, c.hi - dist));
       cols.push({ x: wx, bottom, top });
       if (x >= 0 && x < this.W) {
         this.quakeT[x] = 0;
@@ -447,8 +448,8 @@ export class BoardView {
         this.quakeK[x] = k;
       }
     }
-    this.nuke.fire(cols, k, this.H / 2, lookOf(e.piece.kind).color, this.host.fxLevel);
-    this.host.kick({ shake: 0.45 + 0.4 * k, chroma: 1 + 1.4 * k, flash: 0.2 + 0.25 * k, flashColor: '#ffb04a' });
+    this.plasma.fire(cols, k, lookOf(e.piece.kind).color, this.host.fxLevel);
+    this.host.kick({ shake: 0.4 + 0.35 * k, chroma: 1.2 + 1.6 * k, flash: 0.25 + 0.3 * k, flashColor: '#dff1ff' });
   }
 
   private onClear(e: Extract<GameEvent, { type: 'clear' }>) {
@@ -683,7 +684,7 @@ export class BoardView {
         this.rowFlashes.splice(i, 1);
       }
     }
-    this.nuke.update(dt);
+    this.plasma.update(dt);
     for (let x = 0; x < this.W; x++) if (this.quakeT[x] < QUAKE_LIFE) this.quakeT[x] += dt;
     this.particles.update(dt);
     this.mist.mesh.visible = gfx.mist;
@@ -731,7 +732,7 @@ export class BoardView {
           if (t >= 1) this.garbageOff[i] = 0;
         }
         this.lockFlash[i] = Math.max(0, this.lockFlash[i] - dt * 4);
-        // nuke shockwave: a bright front running down the column below the impact, jolting cells as it passes
+        // plasma shockwave: a bright front running down the column below the impact, jolting cells as it passes
         let quake = 0;
         const qt = this.quakeT[x];
         if (qt < QUAKE_LIFE && y > this.quakeY[x]) {

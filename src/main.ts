@@ -9,6 +9,7 @@ import { api } from './net/api';
 import { GameRenderer } from './render/renderer';
 import { UI, type ScreenName } from './ui/ui';
 import { SeatSettings } from './ui/seats';
+import { bootDone, bootProgress, bootStart } from './ui/boot';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -275,8 +276,8 @@ function onGameEvent(game: Game, e: GameEvent) {
     case 'softDrop': audio.play('softdrop'); break;
     case 'hardDrop':
       audio.play('harddrop', { pan });
-      // low boom under the hit for the nuke
-      audio.play('harddrop', { rate: 0.5, gain: 0.55, delay: 0.03, pan });
+      // electric zap over the hit for the plasma bolt
+      audio.play('morph', { rate: 1.35 + Math.random() * 0.1, gain: 0.7, pan });
       input.rumble(0.6, 160, seatOf(game, e.piece.player));
       break;
     case 'lock': audio.play('lock'); break;
@@ -523,15 +524,16 @@ function frame(now: number) {
 
 // ── boot ─────────────────────────────────────────────────
 (async () => {
-  ui.show('loading');
+  bootStart();
   requestAnimationFrame(frame);
   await Promise.all([
-    audio.load((p) => ($('#load-fill').style.width = `${p * 100}%`)),
+    audio.load(bootProgress),
     api.restore().then(() => seats.syncFromAccount()),
     new Promise((r) => setTimeout(r, 600)),
   ]);
   input.onDevice(matchMedia('(pointer: coarse)').matches ? 'touch' : input.padConnected ? 'gamepad' : 'keyboard');
   ui.show('title');
+  bootDone();
 })();
 
 // debug handle for automated smoke tests (dev builds only)
