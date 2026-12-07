@@ -10,6 +10,7 @@ import { GameRenderer } from './render/renderer';
 import { UI, type ScreenName } from './ui/ui';
 import { SeatSettings } from './ui/seats';
 import { bootDone, bootProgress, bootStart } from './ui/boot';
+import { installDebugTriggers } from './debug';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -543,6 +544,9 @@ function frame(now: number) {
   ui.show('title');
   bootDone();
 })();
+
+// test triggers (next level, anomaly): localhost / dev server only, see debug.ts
+installDebugTriggers(() => (phase === 'playing' ? game : null), $('#h-level').parentElement!);
 
 // debug handle for automated smoke tests (dev builds only)
 if (import.meta.env.DEV) {

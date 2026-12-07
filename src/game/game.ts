@@ -603,6 +603,21 @@ export class Game {
     if (toppedOut) this.gameOver();
   }
 
+  /** Dev tool (debug.ts, localhost only): jump straight to the next level. */
+  debugNextLevel() {
+    if (this.state !== 'playing') return;
+    this.lines = this.level * this.rules.linesPerLevel;
+    this.levelUp(this.level + 1);
+  }
+
+  /** Dev tool (debug.ts, localhost only): put an anomaly piece at the front of player `player`'s queue. */
+  debugQueueAnomaly(player = 0) {
+    const pl = this.players[player];
+    if (this.state !== 'playing' || !pl) return;
+    pl.queue.unshift(this.spawner.anomaly(pl.slot.palette));
+    pl.queue.length = this.rules.previewCount;
+  }
+
   private levelUp(level: number) {
     this.level = level;
     const t = Math.min(1, this.difficulty);
