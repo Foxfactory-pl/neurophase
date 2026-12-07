@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gfx } from './graphics';
 
 /** CPU-simulated additive particle pool (sparks, debris, streaks). */
 export class Particles {
@@ -15,6 +16,8 @@ export class Particles {
   private drag: Float32Array;
   private grav: Float32Array;
   private next = 0;
+  /** false once every particle has died: update() then skips the loop and buffer uploads */
+  private alive = false;
   private geo: THREE.BufferGeometry;
 
   constructor(capacity = 4000) {
@@ -78,6 +81,8 @@ export class Particles {
     x: number, y: number, z: number, color: THREE.Color,
     o: { vx?: number; vy?: number; vz?: number; spread?: number; life?: number; size?: number; drag?: number; gravity?: number } = {},
   ) {
+    if (gfx.particleDensity < 1 && Math.random() >= gfx.particleDensity) return;
+    this.alive = true;
     const i = this.next;
     this.next = (this.next + 1) % this.n;
     const s = o.spread ?? 4;
@@ -112,6 +117,8 @@ export class Particles {
   }
 
   update(dt: number) {
+    if (!this.alive) return;
+    this.alive = false;
     const { pos, vel, life, maxLife } = this;
     for (let i = 0; i < this.n; i++) {
       if (life[i] <= 0) {
@@ -120,6 +127,7 @@ export class Particles {
         continue;
       }
       life[i] -= dt;
+      this.alive = true;
       const k = Math.exp(-this.drag[i] * dt);
       vel[i * 3] *= k;
       vel[i * 3 + 1] = vel[i * 3 + 1] * k + this.grav[i] * dt;

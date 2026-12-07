@@ -1,18 +1,18 @@
 import type { Shape } from './shapes';
 
 /**
- * The well. y = 0 is the top row. Cells store 0 for empty, otherwise (tier + 1)
- * so the renderer can colour them.
+ * The well. y = 0 is the top row. Cells store 0 for empty, otherwise a packed
+ * block style (see encodeCell in blockStyle.ts) so the renderer can colour them.
  */
 export class Board {
   readonly w: number;
   readonly h: number;
-  readonly cells: Uint8Array;
+  readonly cells: Uint16Array;
 
   constructor(w: number, h: number) {
     this.w = w;
     this.h = h;
-    this.cells = new Uint8Array(w * h);
+    this.cells = new Uint16Array(w * h);
   }
 
   get(x: number, y: number): number {
@@ -69,7 +69,7 @@ export class Board {
     const rowSet = new Set(rows);
     for (const y of rows) for (let x = 0; x < this.w; x++) removed.push({ x, y, v: this.get(x, y) });
 
-    const next = new Uint8Array(this.cells.length);
+    const next = new Uint16Array(this.cells.length);
     let target = this.h - 1;
     for (let y = this.h - 1; y >= 0; y--) {
       if (rowSet.has(y)) continue;

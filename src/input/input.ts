@@ -1,5 +1,11 @@
+import { DEFAULT_BINDINGS, padSeat, type Bindings } from './bindings';
+
 /**
  * Unified input: keyboard, gamepad (standard mapping) and touch gestures → actions.
+ *
+ * With one player every device drives player 0. With two (co-op) the keyboard
+ * splits into WASD and arrow halves and each gamepad drives the player it is
+ * seated as in `bindings`.
  *
  * Game actions auto-repeat (DAS) for left/right/soft drop.
  * Menu actions (up/down/left/right/confirm/back) are emitted for UI navigation.
@@ -21,6 +27,20 @@ const KEYMAP: Record<string, GameAction> = {
   Space: 'hardDrop',
   Escape: 'pause', KeyP: 'pause',
 };
+/** co-op: left half of the keyboard */
+export const WASD_KEYS: Record<string, GameAction> = {
+  KeyA: 'left', KeyD: 'right', KeyW: 'rotateCW', KeyE: 'rotateCW', KeyQ: 'rotateCCW',
+  KeyS: 'softDrop', Space: 'hardDrop', ShiftLeft: 'hardDrop',
+};
+/** co-op: right half of the keyboard */
+export const ARROW_KEYS: Record<string, GameAction> = {
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'rotateCW', Period: 'rotateCW',
+  Slash: 'rotateCCW', ShiftRight: 'rotateCCW', ControlRight: 'rotateCCW',
+  ArrowDown: 'softDrop', Enter: 'hardDrop', NumpadEnter: 'hardDrop', Numpad0: 'hardDrop',
+};
+/** co-op: pause works from anywhere */
+const PAUSE_KEYS = new Set(['Escape', 'KeyP']);
+
 const MENUKEYS: Record<string, MenuAction> = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
@@ -31,18 +51,30 @@ const MENUKEYS: Record<string, MenuAction> = {
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 
 type Held = { t: number; repeat: number };
+type PadState = { prev: boolean[]; axis: { x: number; y: number } };
 
 export class Input {
   mode: 'game' | 'menu' = 'menu';
-  onGame: (a: GameAction) => void = () => {};
+  /**
+   * `player` is the 0-based player slot the action belongs to. Everything maps to
+   * player 0 for now; local multiplayer will assign keyboard halves / gamepads to slots.
+   */
+  onGame: (a: GameAction, player: number) => void = () => {};
+  /** how many players are on the field (1 = everything is player 0) */
+  players = 1;
+  /** device → player seats for multiplayer (see bindings.ts) */
+  bindings: Bindings = DEFAULT_BINDINGS;
+  /** fires when a specific gamepad (by slot index) is touched, so settings can point it out */
+  onPadActivity: (index: number) => void = () => {};
   onMenu: (a: MenuAction) => void = () => {};
   /** fires on any gamepad/keyboard activity (to switch UI hints) */
   onDevice: (d: 'keyboard' | 'gamepad' | 'touch') => void = () => {};
 
-  private held = new Map<GameAction, Held>();
-  private keysDown = new Set<string>();
-  private padPrev: boolean[] = [];
-  private padAxisPrev = { x: 0, y: 0 };
+  /** auto-repeat state per player */
+  private held = new Map<number, Map<GameAction, Held>>();
+  /** held key → the action and player it was pressed for */
+  private keysDown = new Map<string, { a: GameAction; player: number }>();
+  private pads = new Map<number, PadState>();
   private padMenuRepeat = 0;
   private touch: { id: number; x: number; y: number; sx: number; sy: number; t: number; moved: boolean; softRows: number; lastY: number; lastT: number; vy: number } | null = null;
   cellPixels = 30;
@@ -68,6 +100,24 @@ export class Input {
     touchTarget.addEventListener('pointercancel', () => (this.touch = null));
   }
 
+  private heldOf(player: number) {
+    let m = this.held.get(player);
+    if (!m) this.held.set(player, (m = new Map()));
+    return m;
+  }
+
+  /** key → action + player for the current player count */
+  private mapKey(code: string): { a: GameAction; player: number } | null {
+    if (this.players <= 1) {
+      const a = KEYMAP[code];
+      return a ? { a, player: 0 } : null;
+    }
+    if (WASD_KEYS[code]) return { a: WASD_KEYS[code], player: this.bindings.wasd };
+    if (ARROW_KEYS[code]) return { a: ARROW_KEYS[code], player: this.bindings.arrows };
+    if (PAUSE_KEYS.has(code)) return { a: 'pause', player: 0 };
+    return null;
+  }
+
   // ── keyboard ─────────────────────────────────────────────
   private keyDown(e: KeyboardEvent) {
     if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
@@ -80,31 +130,36 @@ export class Input {
       }
       return;
     }
-    const a = KEYMAP[e.code];
-    if (!a) return;
+    const k = this.mapKey(e.code);
+    if (!k) return;
     e.preventDefault();
     if (e.repeat || this.keysDown.has(e.code)) return;
-    this.keysDown.add(e.code);
-    this.press(a);
+    this.keysDown.set(e.code, k);
+    this.press(k.a, k.player);
   }
 
   private keyUp(e: KeyboardEvent) {
+    const k = this.keysDown.get(e.code);
     this.keysDown.delete(e.code);
-    const a = KEYMAP[e.code];
-    if (a) this.release(a);
+    if (k) this.release(k.a, k.player);
   }
 
-  private press(a: GameAction) {
-    this.onGame(a);
+  private emitGame(a: GameAction, player = 0) {
+    this.onGame(a, player);
+  }
+
+  private press(a: GameAction, player = 0) {
+    this.emitGame(a, player);
     if (a === 'left' || a === 'right' || a === 'softDrop') {
-      if (a === 'left') this.held.delete('right');
-      if (a === 'right') this.held.delete('left');
-      this.held.set(a, { t: 0, repeat: a === 'softDrop' ? 0.09 : DAS });
+      const held = this.heldOf(player);
+      if (a === 'left') held.delete('right');
+      if (a === 'right') held.delete('left');
+      held.set(a, { t: 0, repeat: a === 'softDrop' ? 0.09 : DAS });
     }
   }
 
-  private release(a: GameAction) {
-    this.held.delete(a);
+  private release(a: GameAction, player = 0) {
+    this.held.get(player)?.delete(a);
   }
 
   // ── per-frame: DAS + gamepad polling ─────────────────────
@@ -114,51 +169,75 @@ export class Input {
       this.held.clear();
       return;
     }
-    for (const [a, h] of this.held) {
-      h.t += dt;
-      while (h.t >= h.repeat) {
-        h.t -= h.repeat;
-        h.repeat = a === 'softDrop' ? SOFT_ARR : ARR;
-        this.onGame(a);
+    for (const [player, held] of this.held)
+      for (const [a, h] of held) {
+        h.t += dt;
+        while (h.t >= h.repeat) {
+          h.t -= h.repeat;
+          h.repeat = a === 'softDrop' ? SOFT_ARR : ARR;
+          this.emitGame(a, player);
+        }
       }
-    }
+  }
+
+  /** connected gamepads by slot index (for the settings screen) */
+  connectedPads(): { index: number; id: string }[] {
+    return [...(navigator.getGamepads?.() ?? [])]
+      .filter((p): p is Gamepad => !!p && p.connected)
+      .map((p) => ({ index: p.index, id: p.id }));
   }
 
   private pollPad(dt: number) {
-    const pads = navigator.getGamepads?.() ?? [];
-    const pad = [...pads].find((p) => p && p.connected);
-    if (!pad) return;
+    const pads = [...(navigator.getGamepads?.() ?? [])].filter((p): p is Gamepad => !!p && p.connected);
+    let menuDirSeen = false;
+    for (const pad of pads) menuDirSeen = this.pollOnePad(pad, dt, menuDirSeen) || menuDirSeen;
+  }
+
+  /** returns true if this pad is holding a menu direction (so menu repeat only ticks once per frame) */
+  private pollOnePad(pad: Gamepad, dt: number, menuDirSeen: boolean): boolean {
+    let st = this.pads.get(pad.index);
+    if (!st) this.pads.set(pad.index, (st = { prev: [], axis: { x: 0, y: 0 } }));
+    const padPrev = st.prev;
+    const padAxisPrev = st.axis;
+    // with one player every pad is player 0; with more, the seat decides (null = spectator)
+    const player = this.players <= 1 ? 0 : padSeat(this.bindings, pad.index);
     const btn = (i: number) => !!pad.buttons[i]?.pressed;
     const ax = pad.axes[0] ?? 0;
     const ay = pad.axes[1] ?? 0;
     const sx = ax < -0.5 ? -1 : ax > 0.5 ? 1 : 0;
     const sy = ay < -0.6 ? -1 : ay > 0.6 ? 1 : 0;
     const now: boolean[] = pad.buttons.map((b) => b.pressed);
-    const edge = (i: number) => btn(i) && !this.padPrev[i];
-    const up = (i: number) => !btn(i) && this.padPrev[i];
-    if (now.some((v, i) => v && !this.padPrev[i]) || sx !== this.padAxisPrev.x || sy !== this.padAxisPrev.y) {
+    const edge = (i: number) => btn(i) && !padPrev[i];
+    const up = (i: number) => !btn(i) && padPrev[i];
+    if (now.some((v, i) => v && !padPrev[i]) || sx !== padAxisPrev.x || sy !== padAxisPrev.y) {
       this.onDevice('gamepad');
+      this.onPadActivity(pad.index);
       this.padConnected = true;
     }
 
+    let holdingDir = false;
     if (this.mode === 'menu') {
       const dir = (btn(B.UP) || sy < 0) ? 'up' : (btn(B.DOWN) || sy > 0) ? 'down' : (btn(B.LEFT) || sx < 0) ? 'left' : (btn(B.RIGHT) || sx > 0) ? 'right' : null;
       if (dir) {
-        this.padMenuRepeat -= dt;
-        const fresh = (dir === 'up' && (edge(B.UP) || (sy < 0 && this.padAxisPrev.y >= 0))) ||
-          (dir === 'down' && (edge(B.DOWN) || (sy > 0 && this.padAxisPrev.y <= 0))) ||
-          (dir === 'left' && (edge(B.LEFT) || (sx < 0 && this.padAxisPrev.x >= 0))) ||
-          (dir === 'right' && (edge(B.RIGHT) || (sx > 0 && this.padAxisPrev.x <= 0)));
+        holdingDir = true;
+        if (!menuDirSeen) this.padMenuRepeat -= dt;
+        const fresh = (dir === 'up' && (edge(B.UP) || (sy < 0 && padAxisPrev.y >= 0))) ||
+          (dir === 'down' && (edge(B.DOWN) || (sy > 0 && padAxisPrev.y <= 0))) ||
+          (dir === 'left' && (edge(B.LEFT) || (sx < 0 && padAxisPrev.x >= 0))) ||
+          (dir === 'right' && (edge(B.RIGHT) || (sx > 0 && padAxisPrev.x <= 0)));
         if (fresh) {
           this.onMenu(dir);
           this.padMenuRepeat = 0.35;
-        } else if (this.padMenuRepeat <= 0) {
+        } else if (!menuDirSeen && this.padMenuRepeat <= 0) {
           this.onMenu(dir);
           this.padMenuRepeat = 0.12;
         }
       }
       if (edge(B.A) || edge(B.START)) this.onMenu('confirm');
       if (edge(B.B) || edge(B.BACK)) this.onMenu('back');
+    } else if (player === null) {
+      // unseated pad: it can still pause, nothing else
+      if (edge(B.START) || edge(B.BACK)) this.emitGame('pause', 0);
     } else {
       const map: [number, GameAction][] = [
         [B.LEFT, 'left'], [B.RIGHT, 'right'], [B.DOWN, 'softDrop'],
@@ -167,30 +246,38 @@ export class Input {
         [B.START, 'pause'], [B.BACK, 'pause'],
       ];
       for (const [i, a] of map) {
-        if (edge(i)) this.press(a);
-        if (up(i)) this.release(a);
+        if (edge(i)) this.press(a, player);
+        if (up(i)) this.release(a, player);
       }
       // analog stick as d-pad
-      if (sx !== this.padAxisPrev.x) {
-        if (this.padAxisPrev.x < 0) this.release('left');
-        if (this.padAxisPrev.x > 0) this.release('right');
-        if (sx < 0) this.press('left');
-        if (sx > 0) this.press('right');
+      if (sx !== padAxisPrev.x) {
+        if (padAxisPrev.x < 0) this.release('left', player);
+        if (padAxisPrev.x > 0) this.release('right', player);
+        if (sx < 0) this.press('left', player);
+        if (sx > 0) this.press('right', player);
       }
-      if (sy !== this.padAxisPrev.y) {
-        if (this.padAxisPrev.y > 0) this.release('softDrop');
-        if (sy > 0) this.press('softDrop');
+      if (sy !== padAxisPrev.y) {
+        if (padAxisPrev.y > 0) this.release('softDrop', player);
+        if (sy > 0) this.press('softDrop', player);
       }
     }
-    this.padPrev = now;
-    this.padAxisPrev = { x: sx, y: sy };
+    st.prev = now;
+    st.axis = { x: sx, y: sy };
+    return holdingDir;
   }
 
-  rumble(strength = 0.5, ms = 120) {
-    const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected);
-    const act = (pad as Gamepad & { vibrationActuator?: { playEffect: (t: string, o: object) => Promise<unknown> } })?.vibrationActuator;
-    act?.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength * 0.6 }).catch(() => {});
-    if (!pad && 'vibrate' in navigator && this.lastDevice === 'touch') navigator.vibrate?.(Math.min(60, ms / 3));
+  /**
+   * Shake the gamepad(s). `player` limits it to the pads seated as that player
+   * (multiplayer); without it every connected pad rumbles.
+   */
+  rumble(strength = 0.5, ms = 120, player?: number) {
+    const pads = [...(navigator.getGamepads?.() ?? [])].filter((p): p is Gamepad => !!p && p.connected);
+    for (const pad of pads) {
+      if (player !== undefined && this.players > 1 && padSeat(this.bindings, pad.index) !== player) continue;
+      const act = (pad as Gamepad & { vibrationActuator?: { playEffect: (t: string, o: object) => Promise<unknown> } }).vibrationActuator;
+      act?.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength * 0.6 }).catch(() => {});
+    }
+    if (!pads.length && 'vibrate' in navigator && this.lastDevice === 'touch') navigator.vibrate?.(Math.min(60, ms / 3));
   }
 
   private lastDevice: 'keyboard' | 'gamepad' | 'touch' = 'keyboard';
@@ -212,7 +299,7 @@ export class Input {
     const dx = e.clientX - t.x;
     if (Math.abs(dx) >= step) {
       const n = Math.trunc(dx / step);
-      for (let i = 0; i < Math.abs(n); i++) this.onGame(n > 0 ? 'right' : 'left');
+      for (let i = 0; i < Math.abs(n); i++) this.emitGame(n > 0 ? 'right' : 'left');
       t.x += n * step;
       t.moved = true;
     }
@@ -226,7 +313,7 @@ export class Input {
     if (dy > step * (t.softRows + 1) && Math.abs(e.clientX - t.sx) < dy && t.vy < 1.2) {
       t.softRows++;
       t.moved = true;
-      this.onGame('softDrop');
+      this.emitGame('softDrop');
     }
   }
 
@@ -238,10 +325,10 @@ export class Input {
     const dt = performance.now() - t.t;
     const dx = e.clientX - t.sx;
     const dy = e.clientY - t.sy;
-    if (t.vy > 1.2 && dy > 40 && Math.abs(dy) > Math.abs(dx)) return this.onGame('hardDrop');
-    if (dy < -50 && Math.abs(dy) > Math.abs(dx) * 1.5 && dt < 400) return this.onGame('rotateCCW');
+    if (t.vy > 1.2 && dy > 40 && Math.abs(dy) > Math.abs(dx)) return this.emitGame('hardDrop');
+    if (dy < -50 && Math.abs(dy) > Math.abs(dx) * 1.5 && dt < 400) return this.emitGame('rotateCCW');
     if (!t.moved && dt < 300 && Math.hypot(dx, dy) < 14) {
-      this.onGame(e.clientX < window.innerWidth / 3 ? 'rotateCCW' : 'rotateCW');
+      this.emitGame(e.clientX < window.innerWidth / 3 ? 'rotateCCW' : 'rotateCW');
     }
   }
 }

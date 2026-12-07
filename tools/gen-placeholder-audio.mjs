@@ -6,6 +6,9 @@
  *   public/audio/sfx/*.wav                              – sound effects
  *
  * Replace with real audio later: see tools/segment-stems.mjs and README.
+ *
+ * Pass sfx names to (re)generate only those, leaving music and other sfx alone:
+ *   node tools/gen-placeholder-audio.mjs anomaly glitch morph
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +17,7 @@ const SR = 44100;
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const MUSIC = path.join(ROOT, 'public/audio/music');
 const SFX = path.join(ROOT, 'public/audio/sfx');
+const ONLY = process.argv.slice(2);
 
 // ── helpers ─────────────────────────────────────────────────────
 let seed = 1337;
@@ -211,6 +215,7 @@ function synthLoop() {
   return normalize([L, R], 0.8);
 }
 
+if (!ONLY.length) {
 writeWav(path.join(MUSIC, 'placeholder/drums.wav'), drumsLoop());
 writeWav(path.join(MUSIC, 'placeholder/synth.wav'), synthLoop());
 
@@ -238,6 +243,7 @@ const manifest = {
 };
 fs.writeFileSync(path.join(MUSIC, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 console.log('wrote public/audio/music/manifest.json');
+}
 
 // ── sfx ─────────────────────────────────────────────────────────
 const mono = (x) => [normalize([x], 0.8)[0]];
@@ -286,6 +292,44 @@ const sfx = {
   overdrive: add(onePoleLP(sweep(1.0, 200, 3200, 'saw', 1.5), 5000), onePoleHP(render(1.0, (t) => rnd() * (t / 1.0) * 0.3), 3000)),
   comboend: onePoleLP(sweep(0.6, 1600, 120, 'saw', 3), 2500),
   levelup: add(...[69, 72, 76, 81, 84, 88].map((m, i) => delay(chime(m, 0.5, 5), i * 0.07))),
+  // level-up "drop": explosion. Soft click + short noise blast, sub boom, light crackle and a rumble
+  // whose low-pass closes over time; mild saturation keeps it round rather than harsh.
+  drop: (() => {
+    const len = 2.6;
+    let ph = 0, lp1 = 0, lp2 = 0, crack = 0;
+    return render(len, (t) => {
+      const n = rnd();
+      // blast: bright noise, very fast decay
+      const blast = n * Math.exp(-t * 18) * 0.6;
+      // rumble: noise through a one-pole LP sweeping 2.5 kHz -> 80 Hz, slow decay
+      const fc = 80 + 2400 * Math.exp(-t * 3.5);
+      const a = Math.exp((-2 * Math.PI * fc) / SR);
+      lp1 = (1 - a) * n + a * lp1;
+      lp2 = (1 - a) * lp1 + a * lp2;
+      const rumble = lp2 * 3.5 * Math.exp(-t * 1.6);
+      // sub boom: 70 -> 24 Hz
+      const f = 24 + 46 * Math.exp(-t * 4);
+      ph = (ph + f / SR) % 1;
+      const boom = Math.sin(2 * Math.PI * ph) * Math.exp(-t * 1.8) * 1.2;
+      // crackle: sparse decaying debris pops
+      if ((rnd() + 1) / 2 < 0.0008 * Math.exp(-t * 1.8)) crack = (Math.abs(rnd()) * 0.8 + 0.4) * (rnd() < 0 ? -1 : 1);
+      crack *= 0.985;
+      const click = t < 0.003 ? (1 - t / 0.003) * 0.4 : 0;
+      return sat((blast + rumble + boom + crack * 0.3 + click) * 1.1) * Math.min(1, t / 0.0015);
+    });
+  })(),
+  // small hit for the "LEVEL" / number reveal: punchy sub thump + noise snap + short down-zap
+  drop_small: (() => {
+    let ph = 0;
+    const thump = render(0.5, (t) => {
+      const f = 42 + 120 * Math.exp(-t * 14);
+      ph = (ph + f / SR) % 1;
+      return sat(Math.sin(2 * Math.PI * ph) * 2.2) * Math.exp(-t * 7) * Math.min(1, t / 0.002);
+    });
+    const snap = onePoleHP(render(0.12, (t) => rnd() * Math.exp(-t * 40) * 0.6), 1800);
+    const zap = onePoleLP(sweep(0.25, 900, 90, 'saw', 12), 2500);
+    return add(thump, snap, delay(zap, 0, 0.35));
+  })(),
   gameover: add(
     onePoleLP(sweep(2.0, 440, 55, 'saw', 1.2), 1500),
     onePoleLP(sweep(2.0, 446, 53, 'saw', 1.2), 1500),
@@ -293,5 +337,69 @@ const sfx = {
   ),
   ui_move: sweep(0.04, 1800, 2200, 'sine', 50),
   ui_select: add(chime(84, 0.25, 14), delay(chime(91, 0.25, 14), 0.04)),
+  // anomaly spawn: an eerie, unstable sting. Two detuned FM voices bending in opposite directions,
+  // ring-modulated, crushed to a low sample rate and chopped by a stuttering gate.
+  anomaly: (() => {
+    const len = 0.95;
+    let p1 = 0, p2 = 0, pm = 0, held = 0, hold = 0, gate = 1, gateLeft = 0;
+    return onePoleLP(render(len, (t) => {
+      const wob = Math.sin(2 * Math.PI * 7 * t) * 0.04;
+      const f1 = 220 * Math.pow(3, t / len) * (1 + wob);
+      const f2 = 660 * Math.pow(1 / 3, t / len) * (1 - wob);
+      pm = (pm + (f1 * 1.41) / SR) % 1;
+      p1 = (p1 + (f1 * (1 + 0.6 * Math.sin(2 * Math.PI * pm))) / SR) % 1;
+      p2 = (p2 + f2 / SR) % 1;
+      const ring = Math.sin(2 * Math.PI * p1) * (Math.sin(2 * Math.PI * p2) * 0.7 + 0.3 * Math.sign(Math.sin(2 * Math.PI * 41 * t)));
+      // sample & hold crusher: ~5.5 kHz, drifting
+      if (--hold <= 0) { held = ring; hold = Math.round(6 + 4 * Math.sin(t * 9)); }
+      // stutter gate: random 15-45 ms chunks, mostly on
+      if (--gateLeft <= 0) { gate = (rnd() + 1) / 2 < 0.8 ? 1 : 0.15; gateLeft = Math.round((0.015 + 0.03 * (rnd() + 1) / 2) * SR); }
+      const env = Math.min(1, t / 0.01) * Math.exp(-t * 2.6);
+      return sat(held * 1.4) * gate * env;
+    }), 6000);
+  })(),
+  // glitch foreshadowing crackle: very short, choppy bursts of crushed noise and random square blips
+  glitch: (() => {
+    const len = 0.2;
+    let ph = 0, f = 1200, held = 0, hold = 0, seg = 0;
+    return onePoleHP(render(len, (t) => {
+      if (--seg <= 0) { seg = Math.round((0.008 + 0.02 * (rnd() + 1) / 2) * SR); f = 300 + 3000 * (rnd() + 1) / 2; }
+      ph = (ph + f / SR) % 1;
+      if (--hold <= 0) { held = rnd(); hold = 3 + Math.round(((rnd() + 1) / 2) * 12); }
+      const on = Math.sin(t * 2 * Math.PI * 37) > -0.2 ? 1 : 0;
+      const v = (ph < 0.5 ? 0.6 : -0.6) * (seg % 2) + held * 0.7;
+      return v * on * Math.exp(-t * 14) * Math.min(1, t / 0.002);
+    }), 400);
+  })(),
+  // shape change: electric zap. Crackling noise burst + a fast falling crushed square + bright snap
+  morph: (() => {
+    const len = 0.45;
+    let ph = 0, held = 0, hold = 0, crack = 0;
+    const zap = render(len, (t) => {
+      const f = 90 + 2600 * Math.exp(-t * 16);
+      ph = (ph + f / SR) % 1;
+      if (--hold <= 0) { held = ph < 0.5 ? 1 : -1; hold = 4; }
+      if ((rnd() + 1) / 2 < 0.004 * Math.exp(-t * 6)) crack = rnd() < 0 ? -1 : 1;
+      crack *= 0.93;
+      return (held * 0.55 * Math.exp(-t * 9) + crack * 0.6) * Math.min(1, t / 0.001);
+    });
+    const snap = onePoleHP(render(0.08, (t) => rnd() * Math.exp(-t * 60)), 2500);
+    return onePoleLP(add(zap, snap), 7000);
+  })(),
+  // chain bonus: bit-crushed stutter arp rising a fifth, with a short noise riser. Played with a
+  // higher rate per chain step (main.ts), so it climbs as the chain grows.
+  chain: (() => {
+    const notes = [79, 79, 86, 91];
+    const parts = notes.map((m, i) => {
+      let ph = 0, held = 0, hold = 0;
+      return delay(render(0.16, (t) => {
+        ph = (ph + mtof(m) / SR) % 1;
+        if (--hold <= 0) { held = ph < 0.5 ? 1 : -1; hold = 6; }
+        return held * 0.5 * Math.exp(-t * 22) * Math.min(1, t / 0.002);
+      }), i * 0.055);
+    });
+    const riser = onePoleHP(render(0.35, (t) => rnd() * (t / 0.35) * 0.25 * Math.exp(-Math.max(0, t - 0.3) * 40)), 4000);
+    return onePoleLP(add(...parts, riser), 8000);
+  })(),
 };
-for (const [name, x] of Object.entries(sfx)) writeWav(path.join(SFX, `${name}.wav`), mono(x));
+for (const [name, x] of Object.entries(sfx)) if (!ONLY.length || ONLY.includes(name)) writeWav(path.join(SFX, `${name}.wav`), mono(x));

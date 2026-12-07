@@ -43,10 +43,66 @@ export interface MusicSignals {
 }
 
 const LOOKAHEAD_SEGMENTS = 2;
+const FILTER_OPEN = 20000;
+/** Resting cutoff of the dynamic "tone" low-pass: a gentle haze while nothing pushes the mix. */
+const TONE_BASE = 3000;
+/** Lift (see filterLift) at which the tone filter is fully open: small, so a slight push clears it. */
+const TONE_FULL_LIFT = 0.15;
+
+/** Synthetic stereo hall impulse: decaying noise, slightly darker towards the tail. */
+function makeImpulse(ctx: BaseAudioContext, seconds: number, decay: number): AudioBuffer {
+  const n = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    let lp = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / n;
+      const a = 0.25 + 0.7 * t; // more smoothing (darker) as it decays
+      lp = lp * a + (Math.random() * 2 - 1) * (1 - a);
+      d[i] = lp * Math.pow(1 - t, decay) * 2.2;
+    }
+  }
+  return buf;
+}
+
+/** Gain rule for one layer, before its `volume`: max(base, ramp(progress), ramp(combo), ramp(danger)); 1 with no rule. */
+export function layerGain(def: LayerDef, s: MusicSignals): number {
+  const ramp = (v: number, r?: [number, number]) =>
+    r ? Math.min(1, Math.max(0, (v - r[0]) / Math.max(1e-6, r[1] - r[0]))) : 0;
+  const g = def.gain;
+  return g ? Math.max(g.base ?? 0, ramp(s.progress, g.progress), ramp(s.combo, g.combo), ramp(s.danger, g.danger)) : 1;
+}
+
+/**
+ * How far the signals push any layer above its resting `base`, 0..1:
+ * max over layers of (gain - base) / (1 - base). 0 = nothing overrides the base mix.
+ */
+export function filterLift(defs: LayerDef[], s: MusicSignals): number {
+  let lift = 0;
+  for (const def of defs) {
+    const base = def.gain?.base ?? 0;
+    if (!def.gain || base >= 1) continue;
+    lift = Math.max(lift, (layerGain(def, s) - base) / (1 - base));
+  }
+  return Math.min(1, Math.max(0, lift));
+}
+
+/** Tone-filter cutoff for a lift: TONE_BASE at 0, opening (smoothstep, exponential in Hz) to FILTER_OPEN by TONE_FULL_LIFT. */
+export function toneCutoff(lift: number): number {
+  const x = Math.min(1, Math.max(0, lift / TONE_FULL_LIFT));
+  const k = x * x * (3 - 2 * x);
+  return TONE_BASE * Math.pow(FILTER_OPEN / TONE_BASE, k);
+}
+
+/** Layers ducked by drop(): matched by id. */
+const DRUM_LAYER = /drum|kick|perc|beat|hat|snare/i;
 
 interface Layer {
   def: LayerDef;
   gain: GainNode;
+  /** extra gain stage after `gain`, used by drop() so setSignals() can't fight it */
+  duck: GainNode;
   buffers: Map<number, AudioBuffer>;
   loading: Map<number, Promise<AudioBuffer | null>>;
 }
@@ -54,6 +110,12 @@ interface Layer {
 export class MusicPlayer {
   readonly tempo: TempoMap;
   readonly out: GainNode;
+  /** low-pass on the whole mix, swept by drop() */
+  private filter: BiquadFilterNode;
+  /** gentle low-pass in series before `filter`, steered by setSignals(); drop() never touches it */
+  private tone: BiquadFilterNode;
+  /** reverb send after the filter, swelled by drop() */
+  private reverbSend: GainNode;
   private layers: Layer[];
   private segCount: number;
   private seg: number;
@@ -81,12 +143,26 @@ export class MusicPlayer {
     this.trackSeconds = this.segCount * this.seg;
     this.beatsPerLoop = this.tempo.beatAt(this.trackSeconds);
     this.out = ctx.createGain();
-    this.out.connect(destination);
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = 'lowpass';
+    this.filter.frequency.value = FILTER_OPEN;
+    this.filter.Q.value = 0.7;
+    this.tone = ctx.createBiquadFilter();
+    this.tone.type = 'lowpass';
+    this.tone.frequency.value = FILTER_OPEN;
+    this.tone.Q.value = 0.5;
+    this.out.connect(this.tone).connect(this.filter).connect(destination);
+    this.reverbSend = ctx.createGain();
+    this.reverbSend.gain.value = 0;
+    const verb = ctx.createConvolver();
+    verb.buffer = makeImpulse(ctx, 3.2, 2.6);
+    this.filter.connect(this.reverbSend).connect(verb).connect(destination);
     this.layers = manifest.layers.map((def) => {
       const gain = ctx.createGain();
+      const duck = ctx.createGain();
       gain.gain.value = 0;
-      gain.connect(this.out);
-      return { def, gain, buffers: new Map(), loading: new Map() };
+      gain.connect(duck).connect(this.out);
+      return { def, gain, duck, buffers: new Map(), loading: new Map() };
     });
   }
 
@@ -144,6 +220,7 @@ export class MusicPlayer {
     this.out.gain.cancelScheduledValues(this.ctx.currentTime);
     this.out.gain.setValueAtTime(0, this.ctx.currentTime);
     this.out.gain.linearRampToValueAtTime(1, this.songStart + fadeIn);
+    this.resetDrop();
     this.schedule();
     this.schedTimer = window.setInterval(() => this.schedule(), 500);
   }
@@ -243,17 +320,80 @@ export class MusicPlayer {
     return this.tempo.bpmAt(t);
   }
 
+  /**
+   * Level-up "drop": drum layers dip to `drumLevel`, the mix closes behind a resonant
+   * low-pass, then both come back by the end of `seconds`.
+   */
+  drop(seconds: number, { drumLevel = 0.12, cutoff = 420, reverb = 0.85 } = {}) {
+    const t = this.ctx.currentTime;
+    const end = t + Math.max(0.3, seconds);
+    const release = Math.min(0.6, seconds * 0.3);
+    for (const l of this.layers) {
+      if (!DRUM_LAYER.test(l.def.id)) continue;
+      const g = l.duck.gain;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(drumLevel, t + 0.06);
+      g.setValueAtTime(drumLevel, end - release);
+      g.linearRampToValueAtTime(1, end);
+    }
+    const f = this.filter.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(Math.max(40, f.value), t);
+    f.exponentialRampToValueAtTime(cutoff, t + 0.18);
+    f.setValueAtTime(cutoff, end - release);
+    f.exponentialRampToValueAtTime(FILTER_OPEN, end);
+    const q = this.filter.Q;
+    q.cancelScheduledValues(t);
+    q.setValueAtTime(q.value, t);
+    q.linearRampToValueAtTime(5, t + 0.18);
+    q.setValueAtTime(5, end - release);
+    q.linearRampToValueAtTime(0.7, end);
+    // reverb swells in with the filter and drains out after it reopens (the tail rings on)
+    const w = this.reverbSend.gain;
+    w.cancelScheduledValues(t);
+    w.setValueAtTime(w.value, t);
+    w.linearRampToValueAtTime(reverb, t + 0.25);
+    w.setValueAtTime(reverb, end - release);
+    w.linearRampToValueAtTime(0, end + 0.4);
+  }
+
+  private resetDrop() {
+    const t = this.ctx.currentTime;
+    for (const l of this.layers) {
+      l.duck.gain.cancelScheduledValues(t);
+      l.duck.gain.setValueAtTime(1, t);
+    }
+    this.filter.frequency.cancelScheduledValues(t);
+    this.filter.frequency.setValueAtTime(FILTER_OPEN, t);
+    this.filter.Q.cancelScheduledValues(t);
+    this.filter.Q.setValueAtTime(0.7, t);
+    this.reverbSend.gain.cancelScheduledValues(t);
+    this.reverbSend.gain.setValueAtTime(0, t);
+  }
+
   /** Smoothly steer layer volumes from game state. */
   setSignals(s: MusicSignals, smoothing = 0.6) {
-    const t = this.ctx.currentTime;
-    const ramp = (v: number, r?: [number, number]) =>
-      r ? Math.min(1, Math.max(0, (v - r[0]) / Math.max(1e-6, r[1] - r[0]))) : 0;
-    for (const l of this.layers) {
-      const g = l.def.gain;
-      const target = g
-        ? Math.max(g.base ?? 0, ramp(s.progress, g.progress), ramp(s.combo, g.combo), ramp(s.danger, g.danger))
-        : 1;
-      l.gain.gain.setTargetAtTime(target * (l.def.volume ?? 1), t, smoothing / 3);
-    }
+    for (const l of this.layers) this.setLayerGain(l.def.id, layerGain(l.def, s) * (l.def.volume ?? 1), smoothing);
+    this.setToneLift(filterLift(this.layerDefs, s));
+  }
+
+  /** Steer the tone filter from a lift (0 = resting haze, ≥TONE_FULL_LIFT = open). Opens fast, closes slowly. */
+  setToneLift(lift: number) {
+    const f = this.tone.frequency;
+    const target = toneCutoff(lift);
+    f.cancelScheduledValues(this.ctx.currentTime);
+    f.setTargetAtTime(target, this.ctx.currentTime, target > f.value ? 0.08 : 0.6);
+  }
+
+  /** Layer definitions in manifest order. */
+  get layerDefs(): LayerDef[] {
+    return this.layers.map((l) => l.def);
+  }
+
+  /** Set one layer's gain directly (used by the library mixer; setSignals overrides it). */
+  setLayerGain(id: string, value: number, smoothing = 0.06) {
+    const l = this.layers.find((x) => x.def.id === id);
+    if (l) l.gain.gain.setTargetAtTime(value, this.ctx.currentTime, smoothing / 3);
   }
 }

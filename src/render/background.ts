@@ -21,6 +21,7 @@ const frag = /* glsl */ `
   uniform float uOverdrive;
   uniform float uDanger;
   uniform float uProgress;
+  uniform int uOctaves;
   varying vec2 vUv;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -31,7 +32,7 @@ const frag = /* glsl */ `
   }
   float fbm(vec2 p) {
     float v = 0.0, a = 0.5;
-    for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+    for (int i = 0; i < 5; i++) { if (i >= uOctaves) break; v += a * noise(p); p = p * 2.03 + 17.1; a *= 0.5; }
     return v;
   }
   vec3 pal(float t, vec3 a, vec3 b, vec3 c, vec3 d) { return a + b * cos(6.28318 * (c * t + d)); }
@@ -95,6 +96,8 @@ export class Background {
     uOverdrive: { value: 0 },
     uDanger: { value: 0 },
     uProgress: { value: 0 },
+    /** nebula noise detail: 5 = full, 2 = simple */
+    uOctaves: { value: 5 },
   };
 
   constructor() {

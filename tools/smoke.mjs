@@ -24,7 +24,7 @@ async function run(name, viewport, isMobile) {
   await page.click('[data-action="enter"]');
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${out}/${name}-2-menu.png` });
-  await page.click('.screen.active [data-action="play"]');
+  await page.click('.screen.active [data-action="single"]');
   for (let i = 0; i < 30; i++) {
     await page.keyboard.press(i % 3 === 0 ? 'ArrowLeft' : i % 3 === 1 ? 'ArrowRight' : 'ArrowUp');
     await page.waitForTimeout(250);

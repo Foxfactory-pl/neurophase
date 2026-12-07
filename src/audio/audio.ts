@@ -2,14 +2,15 @@ import { MusicPlayer, type MusicSignals } from './music';
 import { TempoMap } from './tempo';
 
 export const SFX_NAMES = [
-  'move', 'rotate', 'blocked', 'softdrop', 'step', 'lock', 'harddrop',
-  'clear1', 'clear2', 'clear3', 'clear4', 'overdrive', 'comboend', 'levelup', 'gameover',
-  'ui_move', 'ui_select',
+  'move', 'rotate', 'blocked', 'softdrop', 'lock', 'harddrop',
+  'clear1', 'clear2', 'clear3', 'clear4', 'overdrive', 'comboend', 'levelup', 'drop', 'drop_small', 'gameover',
+  'ui_move', 'ui_select', 'anomaly', 'glitch', 'morph', 'chain',
 ] as const;
 export type SfxName = (typeof SFX_NAMES)[number];
 
 const SFX_GAIN: Partial<Record<SfxName, number>> = {
-  move: 0.35, step: 0.25, softdrop: 0.3, rotate: 0.45, blocked: 0.4, ui_move: 0.35,
+  drop: 0.7, move: 0.35, softdrop: 0.3, rotate: 0.45, blocked: 0.4, ui_move: 0.35,
+  anomaly: 0.45, glitch: 0.22, morph: 0.4, chain: 0.55,
 };
 
 export interface Volumes {
@@ -92,7 +93,11 @@ export class AudioSystem {
     this.sfxBus.gain.setTargetAtTime(v.sfx, t, 0.02);
   }
 
-  play(name: SfxName, opts: { gain?: number; rate?: number; pan?: number } = {}) {
+  /**
+   * `delay`: seconds from now until the sound should be *heard*; output latency is subtracted
+   * so it lands with visuals timed off beat() (which is latency-compensated too).
+   */
+  play(name: SfxName, opts: { gain?: number; rate?: number; pan?: number; delay?: number } = {}) {
     const buf = this.sfx.get(name);
     if (!buf || this.ctx.state !== 'running') return;
     const src = this.ctx.createBufferSource();
@@ -107,7 +112,10 @@ export class AudioSystem {
       node = node.connect(p);
     }
     node.connect(this.sfxBus);
-    src.start();
+    if (opts.delay) {
+      const lat = (this.ctx as AudioContext & { outputLatency?: number }).outputLatency ?? this.ctx.baseLatency ?? 0;
+      src.start(this.ctx.currentTime + Math.max(0, opts.delay - lat));
+    } else src.start();
   }
 
   startMusic() {
@@ -139,6 +147,11 @@ export class AudioSystem {
 
   bpm(): number {
     return this.music?.isPlaying ? this.music.bpm() : 128;
+  }
+
+  /** Level-up drop on the music: drums duck + filter sweep for `beats` beats. */
+  levelDrop(beats: number) {
+    this.music?.drop((beats * 60) / this.bpm());
   }
 
   setSignals(s: MusicSignals) {

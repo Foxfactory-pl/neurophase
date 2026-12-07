@@ -6,7 +6,8 @@
  *
  *   POST /api/register   { username, password }        → { token, user }
  *   POST /api/login      { username, password }        → { token, user }
- *   GET  /api/me         (Bearer)                       → { user }
+ *   GET  /api/me         (Bearer)                       → { user, prefs }
+ *   PUT  /api/prefs      (Bearer) { prefs }             → { prefs }   (client preferences, e.g. multiplayer controls)
  *   POST /api/scores     (Bearer) { score, lines, level, maxCombo, durationSec } → { best, isBest, rank }
  *   GET  /api/leaderboard?limit=10                      → { entries: [{ username, best }] }
  *
@@ -59,6 +60,10 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS scores_user ON scores(user_id, score DESC);
 `);
+// added after launch: per-user client preferences as a JSON object
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'prefs')) {
+  db.exec("ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'");
+}
 const q = {
   userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
   userById: db.prepare('SELECT * FROM users WHERE id = ?'),
@@ -69,6 +74,7 @@ const q = {
   setBest: db.prepare('UPDATE users SET best = ? WHERE id = ? AND best < ?'),
   rank: db.prepare('SELECT COUNT(*) + 1 AS rank FROM users WHERE best > ?'),
   board: db.prepare('SELECT username, best FROM users WHERE best > 0 ORDER BY best DESC, id ASC LIMIT ?'),
+  setPrefs: db.prepare('UPDATE users SET prefs = ? WHERE id = ?'),
 };
 
 // ── auth helpers ─────────────────────────────────────────
@@ -104,6 +110,15 @@ function readToken(req) {
   }
 }
 const publicUser = (u) => ({ id: u.id, username: u.username, best: u.best });
+const MAX_PREFS = 4096;
+function readPrefs(u) {
+  try {
+    const p = JSON.parse(u.prefs || '{}');
+    return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+  } catch {
+    return {};
+  }
+}
 
 // naive in-memory rate limit for auth endpoints
 const hits = new Map();
@@ -163,13 +178,26 @@ async function api(req, res, url) {
     } else if (!user || !verifyPassword(pw, user.pass_hash)) {
       return send(res, 401, { error: 'Wrong username or password' });
     }
-    return send(res, 200, { token: signToken(user.id), user: publicUser(user) });
+    return send(res, 200, { token: signToken(user.id), user: publicUser(user), prefs: readPrefs(user) });
   }
 
   if (route === 'GET /api/me') {
     const user = readToken(req);
     if (!user) return send(res, 401, { error: 'Not logged in' });
-    return send(res, 200, { user: publicUser(user) });
+    return send(res, 200, { user: publicUser(user), prefs: readPrefs(user) });
+  }
+
+  if (route === 'PUT /api/prefs') {
+    const user = readToken(req);
+    if (!user) return send(res, 401, { error: 'Not logged in' });
+    const { prefs } = await readJson(req);
+    if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) return send(res, 400, { error: 'prefs must be an object' });
+    // merge so different clients/features can each own their own keys
+    const merged = { ...readPrefs(user), ...prefs };
+    const json = JSON.stringify(merged);
+    if (json.length > MAX_PREFS) return send(res, 413, { error: 'Preferences too large' });
+    q.setPrefs.run(json, user.id);
+    return send(res, 200, { prefs: merged });
   }
 
   if (route === 'POST /api/scores') {

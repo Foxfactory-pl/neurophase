@@ -5,18 +5,20 @@
  * and colour (see render/palette.ts):
  *   0 = simple   – the friendly basics, dominant early on
  *   1 = classic  – tetromino/pentomino family
- *   2 = weird    – odd pentominoes and disconnected diagonals
- *   3 = anomaly  – hollow / sparse / alien patterns, late game only
+ *   2 = advanced – odd pentominoes and disconnected diagonals
+ *   3 = exotic   – hollow / sparse / alien patterns, late game only
+ *   4 = anomaly  – a shape-shifter: one piece that morphs between ANOMALY_FORMS on the beat
  *
  * Shapes are drawn with ASCII art ('#' = cell). All unique rotations/mirrors are
  * generated automatically unless `fixed` is set.
  */
 
 export type Cell = readonly [x: number, y: number];
+export type Tier = 0 | 1 | 2 | 3 | 4;
 
 export interface ShapeDef {
   id: string;
-  tier: 0 | 1 | 2 | 3;
+  tier: Tier;
   /** relative weight inside its tier */
   weight: number;
   art: string;
@@ -30,7 +32,7 @@ export interface Shape {
   id: string;
   /** id of the base ShapeDef */
   base: string;
-  tier: 0 | 1 | 2 | 3;
+  tier: Tier;
   cells: Cell[];
   w: number;
   h: number;
@@ -54,7 +56,7 @@ const DEFS: ShapeDef[] = [
   { id: 'square3', tier: 1, weight: 0.7, art: '###\n###\n###' },
   { id: 'bigL', tier: 1, weight: 1.0, art: '#..\n#..\n###' },
 
-  // ── tier 2: weird ────────────────────────────────────────────
+  // ── tier 2: advanced ─────────────────────────────────────────
   { id: 'plus', tier: 2, weight: 1.0, art: '.#.\n###\n.#.', fixed: true },
   { id: 'U', tier: 2, weight: 1.0, art: '#.#\n###' },
   { id: 'W', tier: 2, weight: 0.9, art: '#..\n##.\n.##' },
@@ -64,7 +66,7 @@ const DEFS: ShapeDef[] = [
   { id: 'diag3', tier: 2, weight: 0.9, art: '#..\n.#.\n..#' },
   { id: 'Zbig', tier: 2, weight: 0.6, art: '##.\n.#.\n.##' },
 
-  // ── tier 3: anomaly ──────────────────────────────────────────
+  // ── tier 3: exotic ───────────────────────────────────────────
   { id: 'ring', tier: 3, weight: 0.6, art: '###\n#.#\n###', fixed: true },
   { id: 'xcross', tier: 3, weight: 0.8, art: '#.#\n.#.\n#.#', fixed: true },
   { id: 'gap', tier: 3, weight: 1.0, art: '#.#' },
@@ -147,4 +149,27 @@ function buildFamily(def: ShapeDef): ShapeFamily {
 
 export const FAMILIES: ShapeFamily[] = DEFS.map(buildFamily);
 
-export const TIER_NAMES = ['simple', 'classic', 'weird', 'anomaly'] as const;
+/**
+ * Forms the anomaly piece shifts between (tier 4). Not spawned on their own: the
+ * spawner deals one "anomaly" piece which starts as one of these and morphs into
+ * another every few beats (see Game). Mostly advanced-like pentominoes plus a few
+ * exotic sparse ones.
+ */
+const ANOMALY_DEFS: ShapeDef[] = [
+  { id: 'a-plus', tier: 4, weight: 1, art: '.#.\n###\n.#.', fixed: true },
+  { id: 'a-U', tier: 4, weight: 1, art: '#.#\n###' },
+  { id: 'a-W', tier: 4, weight: 1, art: '#..\n##.\n.##' },
+  { id: 'a-F', tier: 4, weight: 1, art: '.##\n##.\n.#.' },
+  { id: 'a-Y', tier: 4, weight: 1, art: '.#..\n####' },
+  { id: 'a-Z', tier: 4, weight: 1, art: '##.\n.#.\n.##' },
+  { id: 'a-T', tier: 4, weight: 1, art: '###\n.#.\n.#.' },
+  { id: 'a-diag', tier: 4, weight: 1, art: '#..\n.#.\n..#' },
+  { id: 'a-glider', tier: 4, weight: 1, art: '.#.\n..#\n###' },
+  { id: 'a-checker', tier: 4, weight: 1, art: '#.#\n.#.' },
+  { id: 'a-split', tier: 4, weight: 1, art: '#..#' },
+];
+export const ANOMALY_FORMS: ShapeFamily[] = ANOMALY_DEFS.map(buildFamily);
+/** every rotation cycle of every anomaly form (mirror images count separately) */
+export const ANOMALY_CYCLES: Shape[][] = ANOMALY_FORMS.flatMap((f) => f.cycles);
+
+export const TIER_NAMES = ['simple', 'classic', 'advanced', 'exotic', 'anomaly'] as const;

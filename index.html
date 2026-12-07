@@ -32,35 +32,52 @@
       </div>
       <div class="beat-dots" id="h-beats"><i></i><i></i><i></i><i></i></div>
     </div>
-    <div id="next-label" class="hidden">NEXT</div>
+    <div id="next-label" class="next-label hidden">NEXT</div>
+    <div id="next-label-2" class="next-label p2 hidden">P2 NEXT</div>
+    <div id="battle-tags" class="hidden">
+      <div class="battle-tag p1" id="bt-0"><b>P1</b><span>SENT <i class="bt-sent">0</i></span><span>LINES <i class="bt-lines">0</i></span><em class="bt-mult"></em></div>
+      <div class="battle-tag p2" id="bt-1"><b>P2</b><span>SENT <i class="bt-sent">0</i></span><span>LINES <i class="bt-lines">0</i></span><em class="bt-mult"></em></div>
+    </div>
     <button id="pause-btn" class="hidden" aria-label="Pause">❚❚</button>
     <div id="popups"></div>
 
     <!-- Screens -->
     <div id="screens">
       <section class="screen" data-screen="loading">
-        <h1 class="logo glitch" data-text="NEUROPHASE">NEUROPHASE</h1>
+        <h1 class="logo" aria-label="NEUROPHASE"><span class="logo-text glitch" data-text="NEUROPHASE">NEUROPHASE</span></h1>
         <div class="loader"><div id="load-fill"></div></div>
         <p class="hint" id="load-text">SYNCHRONISING NEURAL LINK…</p>
       </section>
 
       <section class="screen" data-screen="title">
-        <h1 class="logo glitch" data-text="NEUROPHASE">NEUROPHASE</h1>
+        <h1 class="logo" aria-label="NEUROPHASE"><span class="logo-text glitch" data-text="NEUROPHASE">NEUROPHASE</span></h1>
         <p class="tagline">ENTER THE PHASE</p>
         <button class="menu-item big pulse" data-action="enter">PRESS TO START</button>
         <p class="hint device-hint"></p>
       </section>
 
       <section class="screen" data-screen="menu">
-        <h1 class="logo small glitch" data-text="NEUROPHASE">NEUROPHASE</h1>
+        <h1 class="logo small" aria-label="NEUROPHASE"><span class="logo-text glitch" data-text="NEUROPHASE">NEUROPHASE</span></h1>
         <p class="who" id="who"></p>
         <nav>
-          <button class="menu-item" data-action="play">PLAY</button>
+          <button class="menu-item" data-action="single">SINGLE PLAYER</button>
+          <button class="menu-item" data-action="multi">MULTIPLAYER</button>
+          <!-- hidden for now: LOG IN and LEADERBOARD (screens + handlers are kept)
           <button class="menu-item" data-action="account" id="btn-account">LOG IN</button>
           <button class="menu-item" data-action="leaderboard">LEADERBOARD</button>
+          -->
           <button class="menu-item" data-action="settings">SETTINGS</button>
-          <button class="menu-item" data-action="controls">CONTROLS</button>
         </nav>
+      </section>
+
+      <section class="screen" data-screen="multi">
+        <h2>MULTIPLAYER</h2>
+        <nav>
+          <button class="menu-item mode-item" data-action="play" data-mode="crosstalk">CROSSTALK<small>2 players · battle · your cleared rows rain onto your rival's board</small></button>
+          <button class="menu-item mode-item" data-action="play" data-mode="coop">CO-OP<small>2 players · one wide board · shared score</small></button>
+          <button class="menu-item ghost" data-action="back">BACK</button>
+        </nav>
+        <p class="hint"><span class="p1-text">P1 BLUE</span> · <span class="p2-text">P2 PINK</span> · change devices in SETTINGS › PLAYER CONTROLS</p>
       </section>
 
       <section class="screen" data-screen="login">
@@ -93,10 +110,40 @@
 
       <section class="screen" data-screen="settings">
         <h2>SETTINGS</h2>
+        <button class="menu-item" data-action="sound">SOUND</button>
+        <button class="menu-item" data-action="graphics">GRAPHICS</button>
+        <button class="menu-item" data-action="controls">CONTROLS</button>
+        <button class="menu-item" data-action="players">PLAYER CONTROLS</button>
+        <button class="menu-item ghost" data-action="back">BACK</button>
+      </section>
+
+      <section class="screen" data-screen="graphics">
+        <h2>GRAPHICS</h2>
+        <div class="choice menu-item" tabindex="0" data-setting="quality"><span>QUALITY</span><b></b></div>
+        <div class="choice menu-item" tabindex="0" data-setting="resolution"><span>RESOLUTION</span><b></b></div>
+        <div class="choice menu-item" tabindex="0" data-setting="bloom"><span>BLOOM</span><b></b></div>
+        <div class="choice menu-item" tabindex="0" data-setting="postfx"><span>SCREEN FX</span><b></b></div>
+        <div class="choice menu-item" tabindex="0" data-setting="background"><span>BACKGROUND</span><b></b></div>
+        <div class="choice menu-item" tabindex="0" data-setting="particles"><span>PARTICLES</span><b></b></div>
+        <div class="choice menu-item" tabindex="0" data-setting="mist"><span>HAZE</span><b></b></div>
+        <div class="slider menu-item" tabindex="0" data-setting="fx"><span>VISUAL FX</span><div class="track"><div class="knob"></div></div><b></b></div>
+        <p class="hint">◀ ▶ to change. LOW suits older phones; VISUAL FX scales shake and glitching.</p>
+        <button class="menu-item ghost" data-action="back">BACK</button>
+      </section>
+
+      <section class="screen" data-screen="sound">
+        <h2>SOUND</h2>
         <div class="slider menu-item" tabindex="0" data-setting="master"><span>MASTER</span><div class="track"><div class="knob"></div></div><b></b></div>
         <div class="slider menu-item" tabindex="0" data-setting="music"><span>MUSIC</span><div class="track"><div class="knob"></div></div><b></b></div>
         <div class="slider menu-item" tabindex="0" data-setting="sfx"><span>SFX</span><div class="track"><div class="knob"></div></div><b></b></div>
-        <div class="slider menu-item" tabindex="0" data-setting="fx"><span>VISUAL FX</span><div class="track"><div class="knob"></div></div><b></b></div>
+        <button class="menu-item ghost" data-action="back">BACK</button>
+      </section>
+
+      <section class="screen" data-screen="players">
+        <h2>PLAYER CONTROLS</h2>
+        <div class="seat-head"><span></span><span class="p1-text">P1</span><span>—</span><span class="p2-text">P2</span></div>
+        <div id="seat-rows"></div>
+        <p class="hint">◀ ▶ moves a device between players. Gamepads in the middle sit out. Used in multiplayer only.</p>
         <button class="menu-item ghost" data-action="back">BACK</button>
       </section>
 
@@ -114,6 +161,12 @@
             <p><kbd>A</kbd>/<kbd>RB</kbd> rotate · <kbd>B</kbd>/<kbd>LB</kbd> rotate back</p>
             <p><kbd>↑</kbd>/<kbd>Y</kbd>/<kbd>RT</kbd> hard drop</p>
             <p><kbd>START</kbd> pause</p>
+          </div>
+          <div><h3>CO-OP KEYBOARD</h3>
+            <p><kbd>A</kbd><kbd>D</kbd> move · <kbd>W</kbd>/<kbd>E</kbd> rotate · <kbd>Q</kbd> back</p>
+            <p><kbd>S</kbd> soft · <kbd>SPACE</kbd> hard drop</p>
+            <p><kbd>←</kbd><kbd>→</kbd> move · <kbd>↑</kbd> rotate · <kbd>/</kbd> back</p>
+            <p><kbd>↓</kbd> soft · <kbd>ENTER</kbd> hard drop</p>
           </div>
           <div><h3>TOUCH</h3>
             <p>Drag sideways: move</p>
@@ -136,14 +189,15 @@
       </section>
 
       <section class="screen" data-screen="over">
-        <h2 class="glitch" data-text="SIGNAL LOST">SIGNAL LOST</h2>
+        <h2 class="glitch" id="over-title" data-text="SIGNAL LOST">SIGNAL LOST</h2>
         <p class="new-best hidden" id="over-best-flag">NEW PERSONAL BEST</p>
         <div class="final-score" id="over-score">0</div>
         <div class="over-stats">
           <span>LEVEL <b id="over-level">1</b></span>
           <span>LINES <b id="over-lines">0</b></span>
           <span>MAX COMBO <b id="over-combo">0</b></span>
-          <span>BEST <b id="over-best">0</b></span>
+          <span>MAX CHAIN <b id="over-chain">0</b></span>
+          <span class="solo-only">BEST <b id="over-best">0</b></span>
         </div>
         <p class="hint" id="over-note"></p>
         <nav>
