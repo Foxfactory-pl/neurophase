@@ -1,0 +1,8 @@
+node_modules
+dist
+data/*.db*
+.env
+.omc
+*.log
+data/secret
+smoke-out

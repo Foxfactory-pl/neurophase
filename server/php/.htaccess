@@ -1,0 +1,14 @@
+# NEUROPHASE API on Apache/LiteSpeed: every /api/* request goes to index.php.
+Options -Indexes
+DirectoryIndex index.php
+
+RewriteEngine On
+# PHP otherwise does not always see the Authorization header (Bearer token)
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^index\.php$ - [L]
+RewriteRule ^ index.php [L]
+
+# local config (data_dir) and dotfiles are never served
+<FilesMatch "^(config\.local\.php|\..*)$">
+  Require all denied
+</FilesMatch>

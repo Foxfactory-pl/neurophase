@@ -1,0 +1,30 @@
+{
+  "name": "neurophase",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n web,api -c magenta,cyan \"vite --host\" \"tools/dev-api.sh\"",
+    "dev:web": "vite --host --port ${PORT:-5173} --strictPort",
+    "dev:api": "tools/dev-api.sh",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "audio:placeholders": "node tools/gen-placeholder-audio.mjs",
+    "audio:stems": "node tools/segment-stems.mjs",
+    "build:deploy": "tsc --noEmit && vite build && rm -rf dist/api && cp -r server/php dist/api && rm -f dist/library.html"
+  },
+  "dependencies": {
+    "@fontsource/orbitron": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "concurrently": "^10.1.0",
+    "playwright-core": "^1.65.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
